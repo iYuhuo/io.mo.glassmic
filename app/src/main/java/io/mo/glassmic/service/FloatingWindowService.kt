@@ -286,17 +286,24 @@ class FloatingWindowService : LifecycleService() {
                 val ttsProgressLines by ttsProgress.lines.collectAsState()
                 val ttsEnhanced by ttsProgress.enhanced.collectAsState()
 
-                val activeFile = (rt.currentSourceType == SourceType.FILE || rt.currentSourceType == SourceType.TTS ||
-                    rt.currentSourceType == SourceType.LIVE) && rt.enabled && !rt.safeMode
                 val liveStatus by liveCapture.status.collectAsState()
                 val livePkg by liveCapture.selectedPackage.collectAsState()
                 val liveMute by liveCapture.muteOriginal.collectAsState()
+                // 实时音频暂停时会话已关掉、音源回到真麦，但播放键仍要能点「继续」
+                val livePaused by playback.pausedLiveSource.collectAsState()
+                val pausedPkg = livePaused
                 val liveRunning = rt.currentSourceType == SourceType.LIVE && liveStatus.phase == LivePhase.ACTIVE
+                val activeFile = ((rt.currentSourceType == SourceType.FILE || rt.currentSourceType == SourceType.TTS ||
+                    rt.currentSourceType == SourceType.LIVE) && rt.enabled && !rt.safeMode) || pausedPkg != null
+                val pausedUi = rt.paused || pausedPkg != null
                 val currentId = cfg.currentAudioId
-                val currentName = if (rt.currentSourceType == SourceType.TTS) stringResource(R.string.source_tts)
-                                  else if (rt.currentSourceType == SourceType.LIVE)
-                                      stringResource(R.string.source_live, appLabelOf(liveStatus.packageName))
-                                  else allClips.firstOrNull { it.id == currentId }?.displayName
+                val currentName = when {
+                    rt.currentSourceType == SourceType.TTS -> stringResource(R.string.source_tts)
+                    rt.currentSourceType == SourceType.LIVE ->
+                        stringResource(R.string.source_live, appLabelOf(liveStatus.packageName))
+                    pausedPkg != null -> stringResource(R.string.source_live, appLabelOf(pausedPkg))
+                    else -> allClips.firstOrNull { it.id == currentId }?.displayName
+                }
 
                 FloatingBubbleRoot(
                     playbackPolicy = cfg.playbackPolicy,
@@ -307,7 +314,7 @@ class FloatingWindowService : LifecycleService() {
                     panelMaxWidth = with(density) { overlayBounds.width().toDp() },
                     panelMaxHeight = with(density) { overlayBounds.height().toDp() },
                     activeFile = activeFile,
-                    paused = rt.paused,
+                    paused = pausedUi,
                     isStreaming = rt.isStreaming,
                     audioMonitorEnabled = cfg.audioMonitor.enabled,
                     onToggleAudioMonitor = ::toggleAudioMonitor,

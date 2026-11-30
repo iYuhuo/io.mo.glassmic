@@ -71,6 +71,16 @@ class PlaybackController @Inject constructor(
 ) : MemoryReleasable {
     private val sourceSwitchMutex = Mutex()
 
+    /**
+     * 暂停中的实时会话包名。实时音频没法像文件那样"静音暂停"——只要会话还在，原 App 的声
+     * 音就仍被抓进 loopback（既不出声也听不到）。所以暂停等于关会话、交还真麦克风，
+     * 继续时按这个包名重新接上。
+     */
+    private val pausedLive = MutableStateFlow<String?>(null)
+
+    /** 非 null 表示实时音频正暂停在 [pausedLive] 这个包上，UI 据此保持播放键可点。 */
+    val pausedLiveSource: StateFlow<String?> = pausedLive.asStateFlow()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -91,6 +101,7 @@ class PlaybackController @Inject constructor(
 
     /** Linked documents keep their records on access failure so reauthorization can recover them. */
     suspend fun setCurrentClip(clipId: String, startPaused: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        pausedLive.value = null
         sourceSwitchMutex.withLock {
             val clip = dao.findClip(clipId) ?: return@withContext false
             if (clip.hidden) return@withContext false
@@ -339,6 +350,7 @@ class PlaybackController @Inject constructor(
      */
     suspend fun setLiveSource(packageName: String): String? = withContext(Dispatchers.IO) {
         if (!runtime.value.enabled) return@withContext AppLocale.string(context, R.string.live_need_service)
+        pausedLive.value = null
         stopPreviewTts()
         val src = try {
             liveCapture.open(packageName, render = !liveCapture.muteOriginal.value)
@@ -361,6 +373,7 @@ class PlaybackController @Inject constructor(
 
     /** 切回真实麦克风：释放当前 file source，运行态置 REAL_MIC，清空持久化选中。 */
     suspend fun setRealMic() = withContext(Dispatchers.IO) {
+        pausedLive.value = null
         sourceSwitchMutex.withLock {
             publisher.setPaused(false)
             publisher.setSource(SilenceSource)
@@ -392,17 +405,42 @@ class PlaybackController @Inject constructor(
     val isPaused: Boolean get() = publisher.isPaused
 
     fun pause() {
+        if (runtime.value.currentSourceType == SourceType.LIVE) {
+            // 实时源暂停 = 关会话 + 回真麦：原 App 立刻从扬声器恢复外放，虚拟麦也交还给真麦克风
+            pausedLive.value = liveCapture.status.value.packageName.takeIf { it.isNotBlank() }
+                ?: liveCapture.selectedPackage.value.takeIf { it.isNotBlank() }
+            GlassLog.b("Playback") { "暂停实时应用音频：关闭会话并恢复真麦" }
+            scope.launch {
+                runCatching { liveCapture.close() }
+                sourceSwitchMutex.withLock {
+                    publisher.setPaused(false)
+                    publisher.setSource(SilenceSource)
+                    runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
+                }
+            }
+            return
+        }
         publisher.setPaused(true)
         GlassLog.b("Playback") { "暂停" }
     }
 
     fun resume() {
+        val livePackage = pausedLive.value
+        if (livePackage != null) {
+            pausedLive.value = null
+            scope.launch {
+                setLiveSource(livePackage)?.let { error ->
+                    GlassLog.b("Playback") { "恢复实时应用音频失败: $error" }
+                }
+            }
+            return
+        }
         publisher.setPaused(false)
         GlassLog.b("Playback") { "恢复" }
     }
 
     fun togglePause() {
-        if (publisher.isPaused) resume() else pause()
+        if (publisher.isPaused || pausedLive.value != null) resume() else pause()
     }
 
     suspend fun seekTo(positionMs: Long) = withContext(Dispatchers.IO) {

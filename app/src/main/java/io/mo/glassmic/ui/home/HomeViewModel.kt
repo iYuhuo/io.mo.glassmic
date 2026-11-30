@@ -91,8 +91,9 @@ class HomeViewModel @Inject constructor(
     val state: StateFlow<HomeUiState> = combine(
         combine(runtime.flow, configStore.flow) { rt, cfg -> rt to cfg },
         combine(groupsFlow, clipsFlow) { g, c -> g to c },
-        combine(hookFlow, statsFlow) { h, s -> h to s }
-    ) { rtCfg, groupsClips, hookStats ->
+        combine(hookFlow, statsFlow) { h, s -> h to s },
+        playback.pausedLiveSource
+    ) { rtCfg, groupsClips, hookStats, livePaused ->
         val (rt, cfg) = rtCfg
         val (groups, clips) = groupsClips
         val (hook, stats) = hookStats
@@ -101,11 +102,14 @@ class HomeViewModel @Inject constructor(
         HomeUiState(
             audioPolicyBackend = cfg.injectionBackend == io.mo.glassmic.proto.InjectionBackend.AUDIO_POLICY,
             running = rt.enabled && !rt.safeMode && bootGate.userEnabledAfterBoot(),
-            hasFileSource = (rt.currentSourceType == SourceType.FILE && clip != null) || (rt.currentSourceType == SourceType.TTS && rt.durationMs > 0),
-            paused = rt.paused,
+            hasFileSource = (rt.currentSourceType == SourceType.FILE && clip != null) ||
+                (rt.currentSourceType == SourceType.TTS && rt.durationMs > 0) || livePaused != null,
+            paused = rt.paused || livePaused != null,
             sourceName = when (rt.currentSourceType) {
                 SourceType.FILE -> clip?.displayName ?: rt.currentAudioId ?: "—"
-                SourceType.REAL_MIC -> AppLocale.string(context, R.string.source_real_mic)
+                SourceType.REAL_MIC -> if (livePaused != null)
+                    AppLocale.string(context, R.string.source_live, context.appLabelOf(livePaused))
+                else AppLocale.string(context, R.string.source_real_mic)
                 SourceType.SILENCE -> AppLocale.string(context, R.string.source_silence)
                 SourceType.TTS -> AppLocale.string(context, R.string.source_tts)
                 SourceType.LIVE -> AppLocale.string(context, R.string.source_live,
