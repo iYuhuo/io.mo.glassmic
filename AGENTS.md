@@ -22,7 +22,9 @@ Fall back to Grep/Glob only for plain-text matches (comments, strings, resources
 .\gradlew.bat assembleDebug
 ```
 
-Output: `app/build/outputs/apk/debug/`
+Output: `app/build/outputs/apk/debug/` (~70 MB — unminified multi-dex, many `classes*.dex`)
+
+For a small installable build use `.\gradlew.bat :app:assembleRelease` → `app/build/outputs/apk/release/app-release.apk` (~5 MB; R8 minify + resource shrink, already signed because `release` reuses `signingConfigs.debug` — same certificate as debug builds, so it installs over them).
 
 Requirements: Android SDK platforms 35 and 37, Build-Tools 36.0.0 (what CI uses). Native builds use CMake 3.22.1 and NDK r26b (26.1.10909125), pinned in `xposed/build.gradle.kts`.
 
