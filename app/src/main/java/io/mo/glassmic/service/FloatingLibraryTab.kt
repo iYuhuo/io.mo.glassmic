@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Headset
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -125,6 +126,8 @@ internal fun ColumnScope.LibraryTab(
     onSetPlaybackPolicy: (PlaybackPolicy) -> Unit,
     live: FloatLiveItem?,
     onToggleLive: () -> Unit,
+    audioMonitorEnabled: Boolean = false,
+    onToggleAudioMonitor: () -> Unit = {},
 ) {
     val t = glass
     var controlsExpanded by remember { mutableStateOf(false) }
@@ -136,7 +139,9 @@ internal fun ColumnScope.LibraryTab(
             positionMs = positionMs,
             durationMs = durationMs,
             onTogglePause = onTogglePause,
-            onSeek = onSeek
+            onSeek = onSeek,
+            monitorEnabled = audioMonitorEnabled,
+            onToggleMonitor = onToggleAudioMonitor
         )
     }
     val groupSelector: @Composable () -> Unit = {
@@ -298,7 +303,7 @@ private fun LiveRow(live: FloatLiveItem, onToggle: () -> Unit) {
     }
 }
 
-/** 播放头：播放/暂停 + 名称 + 进度 + 时间。音频库页与精简档面板共用；窄时隐藏时间。 */
+/** 播放头：播放/暂停 + 名称 + 进度 + 时间 + 耳返监听。音频库页与精简档面板共用；窄时隐藏时间。 */
 @Composable
 internal fun PlaybackRow(
     enabled: Boolean,
@@ -308,10 +313,13 @@ internal fun PlaybackRow(
     durationMs: Long,
     onTogglePause: () -> Unit,
     onSeek: (Float) -> Unit,
+    monitorEnabled: Boolean = false,
+    onToggleMonitor: (() -> Unit)? = null,
 ) {
     val t = glass
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val showTime = maxWidth >= 200.dp
+        val showMonitor = onToggleMonitor != null && maxWidth >= 150.dp
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -343,6 +351,25 @@ internal fun PlaybackRow(
             if (showTime) {
                 Spacer(Modifier.width(12.dp))
                 Text(formatMs(positionMs), fontSize = 12.sp, color = t.ink3, fontFamily = MonoFamily)
+            }
+            // 耳返监听开关：播放页直接可切（与文字转语音页的那个胶囊是同一个配置项）
+            if (showMonitor) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (monitorEnabled) t.primarySoft else t.fill)
+                        .clickable(onClick = onToggleMonitor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Headset,
+                        stringResource(R.string.float_audio_monitor),
+                        tint = if (monitorEnabled) t.primaryInk else t.ink2,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }

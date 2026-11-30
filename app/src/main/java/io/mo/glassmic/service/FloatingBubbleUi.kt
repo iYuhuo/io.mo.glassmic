@@ -221,7 +221,9 @@ fun FloatingBubbleRoot(
             positionMs = positionMs,
             durationMs = durationMs,
             onTogglePause = miniToggle,
-            onSeek = if (ttsActive) onSeekTts else onSeek
+            onSeek = if (ttsActive) onSeekTts else onSeek,
+            monitorEnabled = audioMonitorEnabled,
+            onToggleMonitor = onToggleAudioMonitor
         )
     }
     val miniContent: @Composable BoxScope.(Dp) -> Unit = { side -> MiniPlayButton(miniEnabled, miniPlaying, side) }
@@ -332,7 +334,9 @@ fun FloatingBubbleRoot(
                             playbackPolicy = playbackPolicy,
                             onSetPlaybackPolicy = onSetPlaybackPolicy,
                             live = live,
-                            onToggleLive = onToggleLive
+                            onToggleLive = onToggleLive,
+                            audioMonitorEnabled = audioMonitorEnabled,
+                            onToggleAudioMonitor = onToggleAudioMonitor
                         )
                     } else {
                         TtsTab(

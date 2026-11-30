@@ -12,6 +12,7 @@ import android.os.IBinder
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.compose.runtime.collectAsState
@@ -237,6 +238,16 @@ class FloatingWindowService : LifecycleService() {
         overlayHost.view.setOnApplyWindowInsetsListener { _, insets ->
             refreshOverlayBounds(insets)
             insets
+        }
+        // 点面板外部即收起成球：靠 FLAG_WATCH_OUTSIDE_TOUCH 上报的 ACTION_OUTSIDE 触发。
+        // 其它事件返回 false，照常交给 Compose 与下层 App。
+        overlayHost.view.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                if (modeFlow.value != FloatMode.BALL) setMode(FloatMode.BALL)
+                true
+            } else {
+                false
+            }
         }
         // 等 Compose 完成实际测量后再约束位置；分组加载、字号变化和旋转都可能改变高度。
         overlayHost.view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -532,6 +543,9 @@ class FloatingWindowService : LifecycleService() {
     /**
      * 切换悬浮窗是否可获得焦点。
      * TTS 输入需要软键盘 → 去掉 FLAG_NOT_FOCUSABLE；其它态恢复不可聚焦，避免拦截系统触摸。
+     *
+     * 展开态一律带 FLAG_WATCH_OUTSIDE_TOUCH：点到面板以外的任何地方就收起成悬浮球（旧版操作习惯），
+     * 该 flag 只上报事件、不吞触摸，窗外点击照常落到下层 App（配合 NOT_TOUCH_MODAL）。
      */
     private fun setWindowFocusable(focusable: Boolean) {
         val lp = params ?: return
@@ -540,9 +554,11 @@ class FloatingWindowService : LifecycleService() {
             // 可聚焦（软键盘）但仍放行窗口外的触摸：FLAG_NOT_FOCUSABLE 会隐式带上
             // FLAG_NOT_TOUCH_MODAL，去掉它后必须显式补回，否则整屏触摸都会被悬浮窗吞掉
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         } else {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         }
         lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
