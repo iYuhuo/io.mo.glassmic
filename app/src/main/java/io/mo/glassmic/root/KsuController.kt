@@ -154,7 +154,7 @@ class KsuController @Inject constructor(
                     val token = (UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE).coerceAtLeast(1)
                     liveSession = token.toString()
                     liveWake.acquire()
-                    capture.open(source, render = true, moduleSession = token)
+                    capture.open(source, render = !capture.muteOriginal.value, moduleSession = token)
                     if (!permitted()) { stopCapture(); receive("real"); return@withLock }
                     receive("status")
                     check(state.value.snapshot?.liveSession == token.toString()) { "Live input was interrupted" }

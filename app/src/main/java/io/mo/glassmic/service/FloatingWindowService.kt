@@ -290,10 +290,11 @@ class FloatingWindowService : LifecycleService() {
                     rt.currentSourceType == SourceType.LIVE) && rt.enabled && !rt.safeMode
                 val liveStatus by liveCapture.status.collectAsState()
                 val livePkg by liveCapture.selectedPackage.collectAsState()
+                val liveMute by liveCapture.muteOriginal.collectAsState()
                 val liveLabel = remember(livePkg) { if (livePkg.isBlank()) "" else appLabelOf(livePkg) }
                 val liveRunning = rt.currentSourceType == SourceType.LIVE && liveStatus.phase == LivePhase.ACTIVE
                 val live = livePkg.takeIf { it.isNotBlank() }?.let { pkg ->
-                    FloatLiveItem(pkg, liveLabel, liveRunning, liveStatus.phase == LivePhase.STARTING)
+                    FloatLiveItem(pkg, liveLabel, liveRunning, liveStatus.phase == LivePhase.STARTING, liveMute)
                 }
                 val currentId = cfg.currentAudioId
                 val currentName = if (rt.currentSourceType == SourceType.TTS) stringResource(R.string.source_tts)
@@ -369,6 +370,7 @@ class FloatingWindowService : LifecycleService() {
                     ttsEnhanced = ttsEnhanced,
                     live = live,
                     onToggleLive = { onToggleLive(liveRunning) },
+                    onToggleLiveMute = { toggleLiveMute() },
                     micBlocked = micReleaser.isBlocked(),
                     onToggleMicBlock = {
                         val result = micReleaser.toggleBlocking()
@@ -407,6 +409,27 @@ class FloatingWindowService : LifecycleService() {
                 playback.setRealMic()
                 return@launch
             }
+            val pkg = liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return@launch
+            playback.setLiveSource(pkg)?.let { error ->
+                Toast.makeText(
+                    this@FloatingWindowService,
+                    AppLocale.string(this@FloatingWindowService, R.string.live_start_failed, error),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    /**
+     * yuhuo：悬浮窗里的「接管原声」开关。接管 = 原 App 不再外放、声音只进虚拟麦。
+     * AudioPolicy 的路由标志在注册时确定，所以正在实时输入时要重开会话才生效。
+     */
+    private fun toggleLiveMute() {
+        val next = !liveCapture.muteOriginal.value
+        val running = liveCapture.status.value.phase == LivePhase.ACTIVE
+        liveCapture.setMuteOriginal(next)
+        if (!running) return
+        lifecycleScope.launch {
             val pkg = liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return@launch
             playback.setLiveSource(pkg)?.let { error ->
                 Toast.makeText(

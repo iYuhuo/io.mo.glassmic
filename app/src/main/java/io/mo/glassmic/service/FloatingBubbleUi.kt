@@ -115,7 +115,14 @@ data class FloatGroupItem(val id: String, val emoji: String, val name: String)
 data class FloatClipItem(val id: String, val name: String, val isCurrent: Boolean, val durationMs: Long = 0L)
 
 /** 实时应用音频快捷入口（issue #46）：在音频库页选好的音源 App 及当前抓取状态。 */
-data class FloatLiveItem(val packageName: String, val label: String, val running: Boolean, val starting: Boolean)
+data class FloatLiveItem(
+    val packageName: String,
+    val label: String,
+    val running: Boolean,
+    val starting: Boolean,
+    /** yuhuo：是否接管原 App 的播放（静音其外放），运行时可在悬浮窗里切换。 */
+    val muteOriginal: Boolean = true
+)
 
 /** 展开态面板的默认宽度（设计稿 390 宽屏幕左右各留 14）。窄屏按可用宽度收缩。 */
 const val EXPANDED_PANEL_WIDTH_DP = 340
@@ -189,6 +196,8 @@ fun FloatingBubbleRoot(
     ttsEnhanced: TtsProgress.Enhanced? = null,
     live: FloatLiveItem? = null,
     onToggleLive: () -> Unit = {},
+    /** yuhuo：实时应用音频是否接管原声（静音原 App 外放）。 */
+    onToggleLiveMute: () -> Unit = {},
     /** yuhuo：一键解除麦克风占用——null 表示当前构建不提供入口。 */
     onToggleMicBlock: (() -> Unit)? = null,
     micBlocked: Boolean = false,
@@ -335,6 +344,7 @@ fun FloatingBubbleRoot(
                             onSetPlaybackPolicy = onSetPlaybackPolicy,
                             live = live,
                             onToggleLive = onToggleLive,
+                            onToggleLiveMute = onToggleLiveMute,
                             audioMonitorEnabled = audioMonitorEnabled,
                             onToggleAudioMonitor = onToggleAudioMonitor
                         )

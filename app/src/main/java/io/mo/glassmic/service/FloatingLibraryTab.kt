@@ -126,6 +126,7 @@ internal fun ColumnScope.LibraryTab(
     onSetPlaybackPolicy: (PlaybackPolicy) -> Unit,
     live: FloatLiveItem?,
     onToggleLive: () -> Unit,
+    onToggleLiveMute: () -> Unit = {},
     audioMonitorEnabled: Boolean = false,
     onToggleAudioMonitor: () -> Unit = {},
 ) {
@@ -209,7 +210,7 @@ internal fun ColumnScope.LibraryTab(
             if (controlsExpanded) {
                 item(key = "volume") { VolumeRow(gain = outputGain, onSetGain = onSetOutputGain) }
                 item(key = "policy") { policySelector() }
-                if (live != null) item(key = "live") { LiveRow(live, onToggleLive) }
+                if (live != null) item(key = "live") { LiveRow(live, onToggleLive, onToggleLiveMute) }
             }
             if (groups.size > 1) item(key = "groups") { groupSelector() }
         }
@@ -245,7 +246,7 @@ internal fun ColumnScope.LibraryTab(
     }
     if (!compactLayout) {
         policySelector()
-        if (live != null) LiveRow(live, onToggleLive)
+        if (live != null) LiveRow(live, onToggleLive, onToggleLiveMute)
     }
 }
 
@@ -254,7 +255,7 @@ internal fun ColumnScope.LibraryTab(
  * 免得点过语音包后还要回主界面重新「开始实时输入」（issue #46）。
  */
 @Composable
-private fun LiveRow(live: FloatLiveItem, onToggle: () -> Unit) {
+private fun LiveRow(live: FloatLiveItem, onToggle: () -> Unit, onToggleMute: () -> Unit) {
     val t = glass
     Row(
         Modifier.fillMaxWidth().heightIn(min = LIBRARY_TOUCH_HEIGHT),
@@ -270,6 +271,23 @@ private fun LiveRow(live: FloatLiveItem, onToggle: () -> Unit) {
             maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
+        Spacer(Modifier.width(COMPACT_PANEL_GAP))
+        // yuhuo：接管原声开关。图标即当前外放状态——喇叭划掉 = 原 App 已静音、声音只进虚拟麦。
+        Box(
+            Modifier
+                .size(LIBRARY_TOUCH_HEIGHT)
+                .clip(CircleShape)
+                .clickable(onClick = onToggleMute),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (live.muteOriginal) Icons.AutoMirrored.Rounded.VolumeOff
+                              else Icons.AutoMirrored.Rounded.VolumeUp,
+                contentDescription = stringResource(R.string.live_mute_original),
+                tint = if (live.muteOriginal) t.primaryInk else t.ink2,
+                modifier = Modifier.size(18.dp)
+            )
+        }
         Spacer(Modifier.width(COMPACT_PANEL_GAP))
         val enabled = !live.starting
         Text(

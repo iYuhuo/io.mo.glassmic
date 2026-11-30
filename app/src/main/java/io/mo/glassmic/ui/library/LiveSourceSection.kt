@@ -57,6 +57,7 @@ import io.mo.glassmic.ui.common.GlassSheet
 import io.mo.glassmic.ui.common.PrimaryButton
 import io.mo.glassmic.ui.common.StatusKind
 import io.mo.glassmic.ui.common.StatusPill
+import io.mo.glassmic.ui.common.ToggleRow
 import io.mo.glassmic.ui.common.glass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,7 +77,8 @@ data class LiveSourceUiState(
     val liveIsCurrent: Boolean = false,
     val serviceRunning: Boolean = false,
     val selectedPackage: String = "",
-    val selectedLabel: String = ""
+    val selectedLabel: String = "",
+    val muteOriginal: Boolean = true
 )
 
 /** 实时应用音频（issue #42，实验）：选择音源 App、开始/停止 root 抓取。 */
@@ -102,14 +104,15 @@ class LiveSourceViewModel @Inject constructor(
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
     val state: StateFlow<LiveSourceUiState> = combine(
-        liveCapture.status, runtime.flow, liveCapture.selectedPackage
-    ) { status, rt, pkg ->
+        liveCapture.status, runtime.flow, liveCapture.selectedPackage, liveCapture.muteOriginal
+    ) { status, rt, pkg, mute ->
         LiveSourceUiState(
             status = status,
             liveIsCurrent = rt.currentSourceType == SourceType.LIVE,
             serviceRunning = rt.enabled && !rt.safeMode,
             selectedPackage = pkg,
-            selectedLabel = if (pkg.isBlank()) "" else context.appLabelOf(pkg)
+            selectedLabel = if (pkg.isBlank()) "" else context.appLabelOf(pkg),
+            muteOriginal = mute
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveSourceUiState())
 
@@ -152,6 +155,22 @@ class LiveSourceViewModel @Inject constructor(
 
     fun stop() {
         viewModelScope.launch { playback.setRealMic() }
+    }
+
+    /**
+     * 接管原声开关：改动要重新注册 AudioPolicy 才生效，正在实时输入时顺手重开会话，
+     * 避免用户以为开关没起作用。
+     */
+    fun setMuteOriginal(enabled: Boolean) {
+        val wasRunning = liveCapture.status.value.phase == LivePhase.ACTIVE
+        liveCapture.setMuteOriginal(enabled)
+        if (!wasRunning) return
+        val pkg = liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            playback.setLiveSource(pkg)?.let { error ->
+                _notice.value = context.getString(R.string.live_start_failed, error)
+            }
+        }
     }
 
     fun consumeNotice() { _notice.value = null }
@@ -227,6 +246,12 @@ fun LiveSourceCard(
         } else if (state.status.phase == LivePhase.ERROR && state.status.detail.isNotBlank()) {
             Text(state.status.detail, fontSize = 12.sp, color = t.err, modifier = Modifier.padding(bottom = 6.dp))
         }
+        ToggleRow(
+            title = stringResource(R.string.live_mute_original),
+            subtitle = stringResource(R.string.live_mute_original_sub),
+            checked = state.muteOriginal,
+            onChange = { vm.setMuteOriginal(it) }
+        )
         Spacer(Modifier.padding(top = 6.dp))
         PrimaryButton(
             text = stringResource(

@@ -341,7 +341,7 @@ class PlaybackController @Inject constructor(
         if (!runtime.value.enabled) return@withContext AppLocale.string(context, R.string.live_need_service)
         stopPreviewTts()
         val src = try {
-            liveCapture.open(packageName)
+            liveCapture.open(packageName, render = !liveCapture.muteOriginal.value)
         } catch (error: Exception) {
             return@withContext error.message ?: error.javaClass.simpleName
         }

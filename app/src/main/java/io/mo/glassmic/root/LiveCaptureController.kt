@@ -73,9 +73,22 @@ class LiveCaptureController @Inject constructor(
     private val mutableSelected = MutableStateFlow(prefs.getString(KEY_PACKAGE, "").orEmpty())
     val selectedPackage: StateFlow<String> = mutableSelected.asStateFlow()
 
+    /**
+     * 是否接管原 App 的播放：true 时注册的 AudioPolicy 只带 LOOP_BACK、不带 ROUTE_FLAG_RENDER，
+     * 原 App 不再外放到扬声器，声音只进入虚拟麦克风（想听到就打开耳返监听）；
+     * false 保持上游行为，原 App 照常出声。切换只影响下一次 [open]。
+     */
+    private val mutableMuteOriginal = MutableStateFlow(prefs.getBoolean(KEY_MUTE_ORIGINAL, true))
+    val muteOriginal: StateFlow<Boolean> = mutableMuteOriginal.asStateFlow()
+
     fun selectPackage(packageName: String) {
         mutableSelected.value = packageName
         prefs.edit().putString(KEY_PACKAGE, packageName).apply()
+    }
+
+    fun setMuteOriginal(enabled: Boolean) {
+        mutableMuteOriginal.value = enabled
+        prefs.edit().putBoolean(KEY_MUTE_ORIGINAL, enabled).apply()
     }
 
     private var session: Session? = null // 仅在持有 mutex 时访问
@@ -281,5 +294,6 @@ class LiveCaptureController @Inject constructor(
         // 沿用旧版音频库页的存储位置，升级后选择不丢
         const val PREFS_NAME = "live_capture"
         const val KEY_PACKAGE = "package"
+        const val KEY_MUTE_ORIGINAL = "mute_original"
     }
 }
