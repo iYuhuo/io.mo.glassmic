@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.library)
 }
@@ -16,8 +18,11 @@ android {
     }
 }
 
+// 本机只装了 JDK 21：用 21 编译、输出 Java 17 字节码，避免 toolchain 触发在线下载 JDK 17
 kotlin {
-    jvmToolchain(17)
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
 }
 
 dependencies {

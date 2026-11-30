@@ -111,6 +111,8 @@ class GlassMicXposedModule : XposedModule() {
                     // AudioRecord(已 Hook)+MediaCodec+MediaMuxer，覆盖聊天语音类路径。
                     MediaRecorderHook.install(this@GlassMicXposedModule, ctx, pkg)
                     val nativeOk = NativeAAudioHook.install(ctx, pkg)
+                    // yuhuo：接收 App 侧的「一键解除麦克风占用」指令
+                    MicForceRelease.startWatching(ctx, pkg)
                     log(Log.INFO, TAG, "hooks installed in $pkg native=$nativeOk")
                 }.onFailure {
                     log(Log.WARN, TAG, "install hooks in $pkg failed: ${it.message}", it)

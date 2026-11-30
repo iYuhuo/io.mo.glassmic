@@ -62,6 +62,12 @@ bool pcm_fd_alive();
 void set_pcm_fd(int fd, int32_t sample_rate, int32_t channels);
 
 /**
+ * yuhuo：把本进程跟踪到的 AAudio 输入流请求停止，断开 PCM 管道，并停掉 OpenSL 录音器。
+ * 用于「一键解除麦克风占用」。线程安全。
+ */
+void force_release_audio_inputs();
+
+/**
  * 拉出累计的劫持统计（reads, bytes），并清零。
  * 由 Kotlin 侧轮询线程调用，再上报给 ContentProvider。
  */

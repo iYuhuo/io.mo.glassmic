@@ -49,6 +49,12 @@ Java_io_mo_glassmic_xposed_NativeAAudioHook_nativeSetPcmFd(
     set_pcm_fd(fd, sample_rate, channels);
 }
 
+/** yuhuo：一键解除麦克风占用——停掉本进程的 AAudio / OpenSL 录音流并断开 PCM 管道。 */
+JNIEXPORT void JNICALL
+Java_io_mo_glassmic_xposed_NativeAAudioHook_nativeForceReleaseInputs(JNIEnv* env, jclass) {
+    force_release_audio_inputs();
+}
+
 /** 调试抓取 fd（socketpair 写端），所有权交给 native；-1 关闭。 */
 JNIEXPORT void JNICALL
 Java_io_mo_glassmic_xposed_NativeAAudioHook_nativeSetTapFd(JNIEnv* env, jclass, jint fd) {

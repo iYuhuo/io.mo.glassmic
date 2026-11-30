@@ -414,7 +414,22 @@ object NativeAAudioHook {
         else -> "unknown"
     }
 
+    /**
+     * yuhuo：停掉本进程的 AAudio / OpenSL 录音流并断开 PCM 管道，释放系统麦克风占用。
+     * 只由 MicForceRelease 的 worker 线程调用。
+     */
+    fun forceReleaseAll() {
+        runCatching {
+            nativeSetPcmFd(-1, 0, 0)
+            hasPushedFd = false
+            nativeForceReleaseInputs()
+        }.onFailure {
+            android.util.Log.w(TAG, "forceReleaseAll failed: ${it.message}")
+        }
+    }
+
     // =================== JNI ===================
+    @JvmStatic private external fun nativeForceReleaseInputs()
     @JvmStatic private external fun nativeInstall(): Int
     @JvmStatic private external fun nativeSetDecision(decision: Int)
     @JvmStatic private external fun nativeSetPcmFd(fd: Int, sampleRate: Int, channels: Int)

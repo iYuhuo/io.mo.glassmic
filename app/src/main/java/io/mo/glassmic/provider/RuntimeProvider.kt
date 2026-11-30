@@ -144,6 +144,16 @@ class RuntimeProvider : ContentProvider() {
                 }
                 return Bundle().apply { putBoolean("ok", true) }
             }
+            Constants.METHOD_FORCE_RELEASE_TOKEN -> {
+                // yuhuo：一键解除麦克风占用。返回当前 token / 是否在作用域 / 禁录截止时间。
+                val pkg = arg ?: extras?.getString("package") ?: callerPackage(null)
+                val resolver = entryPoint().resolver()
+                return Bundle().apply {
+                    putLong(Constants.KEY_FORCE_RELEASE_TOKEN, resolver.forceReleaseToken())
+                    putBoolean(Constants.KEY_IN_SCOPE, resolver.isInModuleScope(pkg))
+                    putLong(Constants.KEY_RECORDING_BLOCK_UNTIL, resolver.recordingBlockUntilMs())
+                }
+            }
             Constants.METHOD_XPOSED_PING -> {
                 val pkg = callerPackage(extras?.getString("package") ?: arg)
                 val now = extras?.getLong("time")?.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -338,9 +348,15 @@ class RuntimeProvider : ContentProvider() {
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 
-    private companion object {
+    companion object {
         private val statsLock = Any()
         private val flushHandler by lazy { Handler(Looper.getMainLooper()) }
+
+        /** yuhuo：通知作用域内进程立刻重查 token（配合 ContentObserver，不必等下一次轮询）。 */
+        fun notifyForceReleaseChanged(ctx: Context) {
+            val uri = Uri.parse("content://${Constants.PROVIDER_RUNTIME}/resolve")
+            runCatching { ctx.contentResolver.notifyChange(uri, null) }
+        }
         private var pendingIntercept = PendingIntercept()
         private var lastStatsFlushAt = 0L
         private var flushScheduled = false

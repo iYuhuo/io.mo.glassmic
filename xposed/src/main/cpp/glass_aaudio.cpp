@@ -1,5 +1,6 @@
 #include "glass_aaudio.h"
 #include "glass_audio_tap.h"
+#include "glass_opensl.h"   // yuhuo：解除占用时一并停掉 OpenSL 录音器
 #include "glass_pcm_broadcast.h"
 #include "glass_log.h"
 
@@ -73,6 +74,22 @@ using AAudioStreamBuilder_setDataCallback_fn =
     void(*)(AAudioStreamBuilder*, AAudioStream_dataCallback, void*);
 static AAudioStreamBuilder_setDataCallback_fn g_orig_setDataCallback = nullptr;
 static void* g_setcb_hook_stub = nullptr;
+
+// ---- yuhuo：活跃输入流跟踪（供一键解除麦克风占用） ----
+// AAudio 不通知 stream 何时关闭，这里只做弱跟踪：首次被填充/读取时登记，
+// 达到上限后丢弃最旧的，避免反复建流的 App 让集合无界增长。
+static std::mutex g_streams_mutex;
+static std::vector<AAudioStream*> g_input_streams;
+
+static void track_input_stream(AAudioStream* stream) {
+    if (!stream) return;
+    std::lock_guard<std::mutex> lock(g_streams_mutex);
+    for (auto* s : g_input_streams) {
+        if (s == stream) return;
+    }
+    if (g_input_streams.size() >= 32) g_input_streams.erase(g_input_streams.begin());
+    g_input_streams.push_back(stream);
+}
 
 static int32_t bytes_per_dst_sample(aaudio_format_t fmt) {
     switch (fmt) {
@@ -629,6 +646,7 @@ static FillResult fill_pcm_impl(
 
 static FillResult fill_input_buffer(AAudioStream* stream, void* buffer, int32_t numFrames, CapturePath path) {
     if (!stream) return FillResult::PASS;
+    track_input_stream(stream);
     int32_t ch = AAudioStream_getChannelCount(stream);
     if (ch <= 0) ch = 1;
     int32_t sr = AAudioStream_getSampleRate(stream);
@@ -763,6 +781,27 @@ bool install_aaudio_hook() {
 
     ensure_worker_started();
     return true;
+}
+
+/**
+ * yuhuo：把本进程跟踪到的 AAudio 输入流请求停止，并断开 PCM 管道，
+ * 从而释放系统麦克风占用。只 requestStop —— stream 所有权在 App，close 会 double-free。
+ */
+void force_release_audio_inputs() {
+    std::vector<AAudioStream*> snapshot;
+    {
+        std::lock_guard<std::mutex> lock(g_streams_mutex);
+        snapshot.assign(g_input_streams.begin(), g_input_streams.end());
+        g_input_streams.clear();
+    }
+    for (AAudioStream* stream : snapshot) {
+        if (!stream) continue;
+        aaudio_result_t rc = AAudioStream_requestStop(stream);
+        LOGI("AAudio force requestStop stream=%p rc=%d", stream, static_cast<int>(rc));
+    }
+    set_pcm_fd(-1, 0, 0);
+    force_stop_opensl_recorders();
+    LOGI("force_release_audio_inputs aaudio=%zu", snapshot.size());
 }
 
 void set_decision(Decision decision) {

@@ -18,6 +18,8 @@ import java.lang.reflect.Method
 internal sealed interface HookDecision {
     data object Proceed : HookDecision
     data class Replace(val value: Any?) : HookDecision
+    /** yuhuo：主动让被拦截的调用失败（用于麦克风解除占用后的短暂禁录窗口）。 */
+    data class Fail(val error: Throwable) : HookDecision
 }
 
 /** 一次被拦截的调用。 */
@@ -64,6 +66,7 @@ internal class ModernHooker(
                 when (val decision = decide(this, tag, handler, call)) {
                     HookDecision.Proceed -> chain.proceed()
                     is HookDecision.Replace -> decision.value
+                    is HookDecision.Fail -> throw decision.error
                 }
             }
     }
@@ -85,6 +88,7 @@ internal class LegacyHooker(private val tag: String) : MethodHooker {
                     val decision = decide(this@LegacyHooker, tag, handler, call)
                     // before 阶段设置 result 即跳过原方法，与 API 101 不调用 chain.proceed() 等价。
                     if (decision is HookDecision.Replace) param.result = decision.value
+                    if (decision is HookDecision.Fail) param.throwable = decision.error
                 }
             })
         }.onFailure { log(Log.WARN, "$tag: hook ${method.name} failed: ${it.message}", it) }

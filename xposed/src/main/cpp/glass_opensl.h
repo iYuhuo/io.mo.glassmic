@@ -15,4 +15,10 @@ namespace glass {
  */
 bool install_opensl_hook();
 
+/**
+ * yuhuo：把本进程创建过的 OpenSL ES 录音器切到 STOPPED（不 Destroy，所有权在 App）。
+ * 供“一键解除麦克风占用”使用。
+ */
+void force_stop_opensl_recorders();
+
 } // namespace glass

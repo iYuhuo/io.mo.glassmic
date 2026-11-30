@@ -25,6 +25,9 @@ object AudioRecordHook {
 
     private val readers = WeakHashMap<AudioRecord, XposedPcmReader>()
 
+    /** yuhuo：活跃录音会话跟踪，供一键解除麦克风占用时逐个打断。 */
+    private val liveRecords = java.util.Collections.synchronizedMap(WeakHashMap<AudioRecord, Boolean>())
+
     @Volatile private var installed = false
 
     private fun accumulate(ctx: Context, pkg: String, bytes: Int, sampleRate: Int, channels: Int) {
@@ -64,6 +67,9 @@ object AudioRecordHook {
 
         hookMethod(findMethod(AudioRecord::class.java, "read", ByteBuffer::class.java, Int::class.javaPrimitiveType!!), ::handleByteBuffer)
         hookMethod(findMethod(AudioRecord::class.java, "read", ByteBuffer::class.java, Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!), ::handleByteBuffer)
+
+        // yuhuo：跟踪会话，并在解除占用后的禁录窗口里拒绝重新开录
+        hookMethod(findMethod(AudioRecord::class.java, "startRecording"), ::handleStartRecording)
 
         hookMethod(findMethod(AudioRecord::class.java, "release"), ::handleRelease)
 
@@ -206,13 +212,58 @@ object AudioRecordHook {
 
     private fun handleRelease(appCtx: Context, pkg: String, chain: HookCall): HookDecision {
         val record = chain.thisObject as AudioRecord
-        synchronized(readers) {
-            readers.remove(record)?.release()
+        releaseReader(record)
+        liveRecords.remove(record)
+        return HookDecision.Proceed
+    }
+
+    /** yuhuo：startRecording 时登记会话；解除占用后的禁录窗口内直接拒绝开录。 */
+    private fun handleStartRecording(appCtx: Context, pkg: String, chain: HookCall): HookDecision {
+        val record = chain.thisObject as? AudioRecord ?: return HookDecision.Proceed
+        liveRecords[record] = java.lang.Boolean.TRUE
+        if (MicForceRelease.shouldBlockRecording()) {
+            return HookDecision.Fail(
+                IllegalStateException("yuhuo: recording blocked briefly after mic release")
+            )
         }
         return HookDecision.Proceed
     }
 
+    private fun releaseReader(record: AudioRecord) {
+        synchronized(readers) {
+            readers.remove(record)?.release()
+        }
+    }
+
+    /**
+     * yuhuo：打断本进程跟踪到的全部 AudioRecord，释放系统麦克风占用。
+     * 只在 MicForceRelease 的 worker 线程调用——绝不在 read() 回调栈里同步 release。
+     */
+    fun forceReleaseAll() {
+        val snapshot = synchronized(liveRecords) { liveRecords.keys.toList() }
+        var n = 0
+        for (record in snapshot) {
+            val err = runCatching {
+                if (record.state != AudioRecord.STATE_UNINITIALIZED) {
+                    if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        record.stop()
+                    }
+                    record.release()
+                }
+            }.exceptionOrNull()
+            if (err != null) {
+                Log.w(TAG, "forceRelease one failed: ${err.message}")
+            } else {
+                n++
+            }
+            releaseReader(record)
+            liveRecords.remove(record)
+        }
+        Log.i(TAG, "forceReleaseAll ok=$n / ${snapshot.size}")
+    }
+
     private fun obtainReader(ctx: Context, record: AudioRecord): XposedPcmReader {
+        liveRecords[record] = java.lang.Boolean.TRUE
         synchronized(readers) {
             readers[record]?.let { return it }
             val r = XposedPcmReader(

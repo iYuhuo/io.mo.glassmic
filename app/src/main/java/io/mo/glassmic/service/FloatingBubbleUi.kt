@@ -189,6 +189,9 @@ fun FloatingBubbleRoot(
     ttsEnhanced: TtsProgress.Enhanced? = null,
     live: FloatLiveItem? = null,
     onToggleLive: () -> Unit = {},
+    /** yuhuo：一键解除麦克风占用——null 表示当前构建不提供入口。 */
+    onToggleMicBlock: (() -> Unit)? = null,
+    micBlocked: Boolean = false,
 ) {
     // 面板尺寸：拖动中实时变化，松手后经 onResizePanel 存进配置。
     // 对象只创建一次——拖动手势在 pointerInput(Unit) 里常驻，若配置一变就换新对象，
@@ -279,6 +282,17 @@ fun FloatingBubbleRoot(
                             fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
+                        if (onToggleMicBlock != null && tab == PanelTab.LIBRARY) {
+                            CircleIconButton(
+                                Icons.Rounded.Mic,
+                                stringResource(
+                                    if (micBlocked) R.string.float_release_mic_restore
+                                    else R.string.float_release_mic
+                                ),
+                                onToggleMicBlock
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
                         if (tab == PanelTab.TTS) {
                             CircleIconButton(Icons.Rounded.Tune, stringResource(R.string.float_settings), onOpenTtsSettings)
                             Spacer(Modifier.width(10.dp))

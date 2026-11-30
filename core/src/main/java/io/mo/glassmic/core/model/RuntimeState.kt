@@ -16,7 +16,18 @@ data class RuntimeState(
     val playbackPolicy: PlaybackPolicy = PlaybackPolicy.LOOP,
     val floatingWindowVisible: Boolean = false,
     val isStreaming: Boolean = false,
-    val lastError: String? = null
+    val lastError: String? = null,
+    /**
+     * yuhuo：每次用户点「解除麦克风占用」递增。Xposed 侧在 resolve 里读到更大值时，
+     * 对本进程已跟踪的 AudioRecord / AAudio / OpenSL 录音会话执行 stop/release。
+     */
+    val forceReleaseToken: Long = 0L,
+    /**
+     * yuhuo：墙钟截止时间，此前作用域内 App 的 startRecording / MediaRecorder.start 会被拒绝。
+     * 取 [io.mo.glassmic.core.Constants.MIC_RELEASE_BLOCK_INDEFINITE_UNTIL] 表示持续禁录直至用户手动恢复；
+     * 取 0 表示未禁录。
+     */
+    val recordingBlockUntilMs: Long = 0L
 )
 
 /**

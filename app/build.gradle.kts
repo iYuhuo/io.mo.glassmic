@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -17,16 +19,22 @@ android {
         minSdk = 29
         targetSdk = 35
         versionCode = 37
-        versionName = "1.5.1.4"
+        // yuhuo 改编版：保留品牌后缀，versionCode 跟上上游以便覆盖安装
+        versionName = "1.5.1.4-yuhuo"
         // 只打包中英文资源；resourceConfigurations 在 AGP 9 新 DSL 中已弃用，改用 localeFilters
         androidResources.localeFilters += listOf("zh-rCN", "en")
     }
 
     buildTypes {
-        debug { isMinifyEnabled = false }
+        debug {
+            isMinifyEnabled = false
+            // yuhuo：debug / release 共用同一签名（Android 默认 debug keystore），便于覆盖安装与 CI 产物一致
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -64,7 +72,8 @@ android {
     }
 }
 
-kotlin { jvmToolchain(17) }
+// 本机只装了 JDK 21：用 21 编译、输出 Java 17 字节码，避免 toolchain 触发在线下载 JDK 17
+kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 // Room 导出每个数据库版本的 schema（app/schemas/，需提交），迁移改动可以对照历史 diff，
 // 也能用 MigrationTestHelper 验证。

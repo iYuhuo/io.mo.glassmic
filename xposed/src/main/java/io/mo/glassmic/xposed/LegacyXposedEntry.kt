@@ -65,6 +65,8 @@ class LegacyXposedEntry : IXposedHookZygoteInit, IXposedHookLoadPackage {
                             // 与 API 101 入口对等：接管纯音频 MediaRecorder（系统媒体服务采集的缺口）。
                             MediaRecorderHook.installLegacy(ctx, pkg)
                             val nativeOk = NativeAAudioHook.install(ctx, pkg)
+                            // yuhuo：接收 App 侧的「一键解除麦克风占用」指令
+                            MicForceRelease.startWatching(ctx, pkg)
                             XposedBridge.log("GlassMic-Legacy: hooks installed in $pkg native=$nativeOk")
                         }.onFailure {
                             XposedBridge.log("GlassMic-Legacy: install hooks in $pkg failed: ${it.message}")

@@ -66,6 +66,7 @@ import javax.inject.Inject
 class FloatingWindowService : LifecycleService() {
 
     @Inject lateinit var runtime: RuntimeStateHolder
+    @Inject lateinit var micReleaser: io.mo.glassmic.data.runtime.MicOccupationReleaser
     @Inject lateinit var playback: PlaybackController
     @Inject lateinit var configStore: ConfigStore
     @Inject lateinit var audioDao: AudioDao
@@ -357,6 +358,15 @@ class FloatingWindowService : LifecycleService() {
                     ttsEnhanced = ttsEnhanced,
                     live = live,
                     onToggleLive = { onToggleLive(liveRunning) },
+                    micBlocked = micReleaser.isBlocked(),
+                    onToggleMicBlock = {
+                        val result = micReleaser.toggleBlocking()
+                        Toast.makeText(
+                            this@FloatingWindowService,
+                            result.message,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
                 )
             }
         }

@@ -95,4 +95,24 @@ class EffectiveSourceResolver @Inject constructor(
     }
 
     fun configSnapshot(): ConfigSnapshot = configStore.snapshotBlocking()
+
+    /** yuhuo：跨进程下发的强制解除麦克风占用序号（单调递增）。 */
+    fun forceReleaseToken(): Long = runtime.value.forceReleaseToken
+
+    /** yuhuo：录音封锁截止时间（墙钟 ms）；0 表示未封锁。 */
+    fun recordingBlockUntilMs(): Long = runtime.recordingBlockUntilMs()
+
+    /**
+     * yuhuo：是否落在模块作用域内（与虚拟麦注入的 ScopeMatcher 一致）。
+     * 解除占用 / 持续禁录只作用于这些包，绝不碰系统其它 App。
+     */
+    fun isInModuleScope(callerPackage: String): Boolean {
+        if (callerPackage == Constants.APP_PACKAGE) return false
+        val snap = configStore.snapshotBlocking()
+        if (snap.audioPolicyBackend) {
+            return callerPackage.isNotBlank() &&
+                (snap.audioPolicyAllApps || callerPackage in snap.audioPolicyPackages)
+        }
+        return ScopeMatcher.matches(callerPackage, snap)
+    }
 }

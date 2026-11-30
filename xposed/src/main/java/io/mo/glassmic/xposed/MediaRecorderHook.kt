@@ -52,6 +52,9 @@ object MediaRecorderHook {
 
     private val states = WeakHashMap<MediaRecorder, RecorderState>()
 
+    /** yuhuo：活跃会话跟踪，供一键解除占用时逐个打断。 */
+    private val live = java.util.Collections.synchronizedMap(WeakHashMap<MediaRecorder, Boolean>())
+
     @Volatile private var installed = false
 
     private class RecorderState {
@@ -144,7 +147,7 @@ object MediaRecorderHook {
         }
 
         hook(api, appCtx, callerPkg, find(cls, "prepare"), ::onPrepare)
-        hook(api, appCtx, callerPkg, find(cls, "start"), ::onStart)
+        hook(api, appCtx, callerPkg, find(cls, "start"), ::onStartBlocked)
         hook(api, appCtx, callerPkg, find(cls, "stop"), ::onStop)
         hook(api, appCtx, callerPkg, find(cls, "reset"), ::onResetOrRelease)
         hook(api, appCtx, callerPkg, find(cls, "release"), ::onResetOrRelease)
@@ -191,6 +194,18 @@ object MediaRecorderHook {
         }
     }
 
+    /**
+     * yuhuo：解除占用后的禁录窗口内拒绝开录。
+     * 已接管（pipeline）的会话同样拒绝——否则被掐断后会立刻以虚拟源重新开录。
+     */
+    private fun onStartBlocked(appCtx: Context, pkg: String, chain: HookCall): HookDecision {
+        if (!MicForceRelease.shouldBlockRecording()) return onStart(appCtx, pkg, chain)
+        (chain.thisObject as? MediaRecorder)?.let { live[it] = java.lang.Boolean.TRUE }
+        return HookDecision.Fail(
+            IllegalStateException("yuhuo: recording blocked briefly after mic release")
+        )
+    }
+
     private fun onStop(appCtx: Context, pkg: String, chain: HookCall): HookDecision {
         val st = stateOf(chain)
         val pipeline = st.pipeline ?: return HookDecision.Proceed
@@ -203,7 +218,28 @@ object MediaRecorderHook {
         val st = stateOf(chain)
         st.pipeline?.let { runCatching { it.release() } }
         st.pipeline = null
+        (chain.thisObject as? MediaRecorder)?.let { live.remove(it) }
         return HookDecision.Proceed
+    }
+
+    /**
+     * yuhuo：打断本进程跟踪到的全部 MediaRecorder，释放系统麦克风占用。
+     * 只由 MicForceRelease 的 worker 线程调用。
+     */
+    fun forceReleaseAll() {
+        val snapshot = synchronized(live) { live.keys.toList() }
+        var n = 0
+        for (rec in snapshot) {
+            runCatching {
+                runCatching { rec.stop() }
+                runCatching { rec.reset() }
+                runCatching { rec.release() }
+                n++
+            }.onFailure { Log.w(TAG, "release one MediaRecorder failed: ${it.message}") }
+            synchronized(states) { states.remove(rec)?.pipeline?.let { runCatching { it.release() } } }
+            live.remove(rec)
+        }
+        Log.i(TAG, "forceReleaseAll released=$n / ${snapshot.size}")
     }
 
     private fun onGetMaxAmplitude(appCtx: Context, pkg: String, chain: HookCall): HookDecision {
@@ -222,6 +258,7 @@ object MediaRecorderHook {
 
     private fun stateOf(chain: HookCall): RecorderState {
         val recorder = chain.thisObject as MediaRecorder
+        live[recorder] = java.lang.Boolean.TRUE
         synchronized(states) {
             return states.getOrPut(recorder) { RecorderState() }
         }
