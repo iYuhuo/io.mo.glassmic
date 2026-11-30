@@ -96,6 +96,12 @@
     <string name="live_hint">Feeds what another app is playing into the virtual mic in real time. By default the app\'s playback is taken over (no speaker output); turn on audio monitoring to hear it, or turn off the take-over switch to keep the app audible. Requires root.</string>
 <string name="live_mute_original">Take over playback (mute the app)</string>
 <string name="live_mute_original_sub">Audio goes to the virtual mic only, no speaker output; enable audio monitoring to hear it</string>
+    <string name="live_media_control_label">Control the source player</string>
+    <string name="live_media_control_sub">Grant notification access so pause/resume in the floating window also pauses and resumes the source app</string>
+    <string name="live_media_control_on_sub">Granted — pause/resume now controls the source app\'s player</string>
+    <string name="live_media_control_grant">Grant</string>
+    <string name="live_media_control_on">On</string>
+    <string name="media_control_access_label">Player control</string>
     <string name="live_pick_app">Choose source app</string>
     <string name="live_pick_meta">Pick the app whose audio to capture (e.g. a music or video player)</string>
     <string name="live_change">Change</string>

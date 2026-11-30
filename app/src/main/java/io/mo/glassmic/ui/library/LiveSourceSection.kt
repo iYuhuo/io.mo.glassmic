@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -50,6 +56,7 @@ import io.mo.glassmic.data.runtime.RuntimeStateHolder
 import io.mo.glassmic.root.LiveCaptureController
 import io.mo.glassmic.root.LivePhase
 import io.mo.glassmic.root.LiveStatus
+import io.mo.glassmic.root.MediaControlAccess
 import io.mo.glassmic.root.appLabelOf
 import io.mo.glassmic.ui.common.AppIcon
 import io.mo.glassmic.ui.common.GlassCard
@@ -193,6 +200,19 @@ fun LiveSourceCard(
     val state by vm.state.collectAsState()
     val notice by vm.notice.collectAsState()
     val t = glass
+    val context = LocalContext.current
+    // 通知使用权由系统设置授予，回到前台时重新读一次，别让入口一直显示「去授权」
+    var accessGranted by remember { mutableStateOf(MediaControlAccess.isGranted(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessGranted = MediaControlAccess.isGranted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var choosing by remember { mutableStateOf(false) }
 
     LaunchedEffect(notice) { notice?.let { onNotice(it); vm.consumeNotice() } }
@@ -252,6 +272,32 @@ fun LiveSourceCard(
             checked = state.muteOriginal,
             onChange = { vm.setMuteOriginal(it) }
         )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { if (!accessGranted) MediaControlAccess.openSettings(context) }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.live_media_control_label), fontSize = 15.sp)
+                Text(
+                    stringResource(
+                        if (accessGranted) R.string.live_media_control_on_sub else R.string.live_media_control_sub
+                    ),
+                    fontSize = 12.sp, color = t.ink3, modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                stringResource(
+                    if (accessGranted) R.string.live_media_control_on else R.string.live_media_control_grant
+                ),
+                fontSize = 13.sp,
+                color = if (accessGranted) t.ink3 else t.primaryInk
+            )
+        }
         Spacer(Modifier.padding(top = 6.dp))
         PrimaryButton(
             text = stringResource(

@@ -178,7 +178,14 @@ class LiveCaptureController @Inject constructor(
     /** 直接操控活跃 MediaController；成功返回 true（至少发出了一条命令）。 */
     private fun controlViaMediaSession(pause: Boolean): Boolean = runCatching {
         val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-        val active = manager.getActiveSessions(null)
+        // 已授予通知使用权时，必须传自己的通知监听组件名；没有这授权只能传 null，
+        // 而 null 要求 MEDIA_CONTENT_CONTROL（普通 App 没有），会抛 SecurityException。
+        val granted = MediaControlAccess.isGranted(context)
+        val active = if (granted) {
+            manager.getActiveSessions(MediaControlAccess.component(context))
+        } else {
+            manager.getActiveSessions(null)
+        }
         val target = status.value.packageName.takeIf { it.isNotBlank() }
             ?: selectedPackage.value.takeIf { it.isNotBlank() }
         // 目标 App 的会话优先；抓不到再退回所有活跃会话（场景里通常就它在播）
