@@ -24,7 +24,9 @@ Fall back to Grep/Glob only for plain-text matches (comments, strings, resources
 
 Output: `app/build/outputs/apk/debug/`
 
-Requirements: JDK 17, Android SDK platforms 35 and 37 (`platforms;android-37.0`), Build-Tools 36.0.0 (what CI uses). Native builds use CMake 3.22.1 and NDK r26b (26.1.10909125), pinned in `xposed/build.gradle.kts`.
+Requirements: Android SDK platforms 35 and 37, Build-Tools 36.0.0 (what CI uses). Native builds use CMake 3.22.1 and NDK r26b (26.1.10909125), pinned in `xposed/build.gradle.kts`.
+
+**This fork builds with JDK 21** (`F:\Android Studio\jbr`) on Windows: the three modules use `kotlin { compilerOptions { jvmTarget = JVM_17 } }` instead of `jvmToolchain(17)` so Gradle never tries to download a JDK 17. The SDK has no `cmdline-tools`, so platform 37 was installed by hand as `F:\Android\platforms\android-37` (from `platform-37.0_r02.zip`, `AndroidVersion.ApiLevel` edited to `37`); `app` keeps `compileSdk = 37`. The wrapper points at the Tencent Gradle mirror (9.9.1). Use `192.168.31.4:7890` as the HTTP proxy when a download stalls.
 
 ## Tests
 
