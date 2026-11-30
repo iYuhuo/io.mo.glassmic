@@ -151,24 +151,38 @@ class LiveCaptureController @Inject constructor(
     }
 
     /**
-     * 让正在播放的 App 跟着暂停 / 继续。走 root 的 `input keyevent`，作用于当前活跃的媒体会话
-     * ——[pausePlayback] 与抓取的对象通常就是同一个 App，所以暂停虚拟麦时歌不会继续外放。
+     * 让正在播放的 App 跟着暂停 / 继续。
+     *
+     * 优先用系统自带的 `cmd media_session dispatch`（root 执行），直接打到当前活跃的媒体会话，
+     * 比注入媒体键可靠；旧 ROM 没有这个子命令时退回 `input keyevent`。
      */
-    suspend fun pausePlayback() = sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+    suspend fun pausePlayback() = sendTransport("pause", KeyEvent.KEYCODE_MEDIA_PAUSE)
 
     /** 见 [pausePlayback]。 */
-    suspend fun resumePlayback() = sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+    suspend fun resumePlayback() = sendTransport("play", KeyEvent.KEYCODE_MEDIA_PLAY)
 
-    private suspend fun sendMediaKey(keyCode: Int) = withContext(Dispatchers.IO) {
-        runCatching {
-            val process = ProcessBuilder("su", "-c", "input keyevent $keyCode")
-                .redirectErrorStream(true)
-                .start()
-            process.waitFor(3, TimeUnit.SECONDS)
-            if (process.isAlive) process.destroy()
-        }.onFailure { GlassLog.b("LiveCapture") { "媒体键 $keyCode 发送失败: ${it.message}" } }
+    private suspend fun sendTransport(command: String, keyCode: Int) = withContext(Dispatchers.IO) {
+        val detail = runSu("/system/bin/cmd media_session dispatch $command")
+        val lower = detail?.lowercase().orEmpty()
+        val handled = detail != null && listOf("error", "exception", "unknown", "usage", "no session")
+            .none { lower.contains(it) }
+        if (!handled) {
+            GlassLog.b("LiveCapture") { "media_session dispatch $command 未生效（${detail ?: "无输出"}），改用媒体键" }
+            runSu("/system/bin/input keyevent $keyCode")
+        }
         Unit
     }
+
+    /** 以 root 执行一条 shell 命令，返回合并输出；超时或起不来返回 null。 */
+    private fun runSu(command: String): String? = runCatching {
+        val process = ProcessBuilder("su", "-c", command).redirectErrorStream(true).start()
+        if (!process.waitFor(4, TimeUnit.SECONDS)) {
+            process.destroy()
+            return null
+        }
+        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
+        output.ifBlank { if (process.exitValue() == 0) "ok" else null }
+    }.getOrNull()
 
     private fun onSourceReleased(source: LiveCaptureSource) {
         scope.launch {
