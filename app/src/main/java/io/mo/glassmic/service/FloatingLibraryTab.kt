@@ -124,8 +124,8 @@ internal fun ColumnScope.LibraryTab(
     onSelectClip: (String) -> Unit,
     playbackPolicy: PlaybackPolicy,
     onSetPlaybackPolicy: (PlaybackPolicy) -> Unit,
-    live: FloatLiveItem?,
-    onToggleLive: () -> Unit,
+    /** 实时应用音频正在运行时传当前值（是否接管原声），否则传 null。 */
+    liveMuteOriginal: Boolean? = null,
     onToggleLiveMute: () -> Unit = {},
     audioMonitorEnabled: Boolean = false,
     onToggleAudioMonitor: () -> Unit = {},
@@ -142,7 +142,9 @@ internal fun ColumnScope.LibraryTab(
             onTogglePause = onTogglePause,
             onSeek = onSeek,
             monitorEnabled = audioMonitorEnabled,
-            onToggleMonitor = onToggleAudioMonitor
+            onToggleMonitor = onToggleAudioMonitor,
+            liveMuteOriginal = liveMuteOriginal,
+            onToggleLiveMute = onToggleLiveMute
         )
     }
     val groupSelector: @Composable () -> Unit = {
@@ -210,7 +212,6 @@ internal fun ColumnScope.LibraryTab(
             if (controlsExpanded) {
                 item(key = "volume") { VolumeRow(gain = outputGain, onSetGain = onSetOutputGain) }
                 item(key = "policy") { policySelector() }
-                if (live != null) item(key = "live") { LiveRow(live, onToggleLive, onToggleLiveMute) }
             }
             if (groups.size > 1) item(key = "groups") { groupSelector() }
         }
@@ -246,82 +247,14 @@ internal fun ColumnScope.LibraryTab(
     }
     if (!compactLayout) {
         policySelector()
-        if (live != null) LiveRow(live, onToggleLive, onToggleLiveMute)
     }
 }
 
 /**
- * 实时应用音频快捷开关：一键把音源切到音频库页选好的 App，或停掉回到真实麦克风。
- * 免得点过语音包后还要回主界面重新「开始实时输入」（issue #46）。
+ * 播放头：播放/暂停 + 名称 + 进度 + 时间 + 右侧小圆按钮。
+ * 小圆按钮平时是耳返监听；实时应用音频跑起来时，它变成「接管原声」开关
+ * （喇叭划掉 = 原 App 不再外放，声音只进虚拟麦）。
  */
-@Composable
-private fun LiveRow(live: FloatLiveItem, onToggle: () -> Unit, onToggleMute: () -> Unit) {
-    val t = glass
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = LIBRARY_TOUCH_HEIGHT),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AppIcon(live.packageName, size = 26.dp)
-        Spacer(Modifier.width(COMPACT_PANEL_GAP))
-        Text(
-            stringResource(R.string.source_live, live.label),
-            fontSize = 13.sp,
-            fontWeight = if (live.running) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (live.running) t.ink else t.ink2,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(Modifier.width(COMPACT_PANEL_GAP))
-        // yuhuo：接管原声开关。图标即当前外放状态——喇叭划掉 = 原 App 已静音、声音只进虚拟麦。
-        Box(
-            Modifier
-                .size(LIBRARY_TOUCH_HEIGHT)
-                .clip(CircleShape)
-                .clickable(onClick = onToggleMute),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (live.muteOriginal) Icons.AutoMirrored.Rounded.VolumeOff
-                              else Icons.AutoMirrored.Rounded.VolumeUp,
-                contentDescription = stringResource(R.string.live_mute_original),
-                tint = if (live.muteOriginal) t.primaryInk else t.ink2,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Spacer(Modifier.width(COMPACT_PANEL_GAP))
-        val enabled = !live.starting
-        Text(
-            stringResource(
-                when {
-                    live.starting -> R.string.live_status_starting
-                    live.running -> R.string.float_live_stop
-                    else -> R.string.float_live_start
-                }
-            ),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = when {
-                !enabled -> t.ink3
-                live.running -> t.err
-                else -> Color.White
-            },
-            maxLines = 1,
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    when {
-                        !enabled -> t.fill
-                        live.running -> t.err.copy(alpha = 0.14f)
-                        else -> t.primary
-                    }
-                )
-                .clickable(enabled = enabled, onClick = onToggle)
-                .padding(horizontal = 12.dp, vertical = 7.dp)
-        )
-    }
-}
-
-/** 播放头：播放/暂停 + 名称 + 进度 + 时间 + 耳返监听。音频库页与精简档面板共用；窄时隐藏时间。 */
 @Composable
 internal fun PlaybackRow(
     enabled: Boolean,
@@ -333,11 +266,15 @@ internal fun PlaybackRow(
     onSeek: (Float) -> Unit,
     monitorEnabled: Boolean = false,
     onToggleMonitor: (() -> Unit)? = null,
+    /** 非 null 表示实时应用音频正在运行，值 = 是否接管原声。 */
+    liveMuteOriginal: Boolean? = null,
+    onToggleLiveMute: (() -> Unit)? = null,
 ) {
     val t = glass
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val showTime = maxWidth >= 200.dp
-        val showMonitor = onToggleMonitor != null && maxWidth >= 150.dp
+        val liveMode = liveMuteOriginal != null && onToggleLiveMute != null
+        val showAction = (liveMode || onToggleMonitor != null) && maxWidth >= 150.dp
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
@@ -370,23 +307,43 @@ internal fun PlaybackRow(
                 Spacer(Modifier.width(12.dp))
                 Text(formatMs(positionMs), fontSize = 12.sp, color = t.ink3, fontFamily = MonoFamily)
             }
-            // 耳返监听开关：播放页直接可切（与文字转语音页的那个胶囊是同一个配置项）
-            if (showMonitor) {
+            // 右侧小圆按钮：实时应用音频运行时是「接管原声」开关，否则是耳返监听开关
+            if (showAction) {
                 Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .background(if (monitorEnabled) t.primarySoft else t.fill)
-                        .clickable(onClick = onToggleMonitor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Headset,
-                        stringResource(R.string.float_audio_monitor),
-                        tint = if (monitorEnabled) t.primaryInk else t.ink2,
-                        modifier = Modifier.size(16.dp)
-                    )
+                if (liveMode) {
+                    val muted = liveMuteOriginal == true
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(if (muted) t.primarySoft else t.fill)
+                            .clickable(onClick = onToggleLiveMute),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (muted) Icons.AutoMirrored.Rounded.VolumeOff
+                            else Icons.AutoMirrored.Rounded.VolumeUp,
+                            stringResource(R.string.live_mute_original),
+                            tint = if (muted) t.primaryInk else t.ink2,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else if (onToggleMonitor != null) {
+                    Box(
+                        Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(if (monitorEnabled) t.primarySoft else t.fill)
+                            .clickable(onClick = onToggleMonitor),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Headset,
+                            stringResource(R.string.float_audio_monitor),
+                            tint = if (monitorEnabled) t.primaryInk else t.ink2,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
