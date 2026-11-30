@@ -2,6 +2,8 @@ package io.mo.glassmic.root
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -153,13 +155,54 @@ class LiveCaptureController @Inject constructor(
     /**
      * 让正在播放的 App 跟着暂停 / 继续。
      *
-     * 优先用系统自带的 `cmd media_session dispatch`（root 执行），直接打到当前活跃的媒体会话，
-     * 比注入媒体键可靠；旧 ROM 没有这个子命令时退回 `input keyevent`。
+     * 先用 [MediaSessionManager.getActiveSessions] 拿到活跃会话，按 [PlaybackState] 决定发什么
+     * transport 命令（优先目标包名，找不到就作用于全部活跃会话）；拿不到会话（没有
+     * MEDIA_CONTENT_CONTROL、也没被授予通知使用权）时，回落到 root 执行 `cmd media_session`，
+     * 再不行才注入媒体键。
      */
-    suspend fun pausePlayback() = sendTransport("pause", KeyEvent.KEYCODE_MEDIA_PAUSE)
+    suspend fun pausePlayback() = controlPlayback(pause = true)
 
     /** 见 [pausePlayback]。 */
-    suspend fun resumePlayback() = sendTransport("play", KeyEvent.KEYCODE_MEDIA_PLAY)
+    suspend fun resumePlayback() = controlPlayback(pause = false)
+
+    private suspend fun controlPlayback(pause: Boolean) = withContext(Dispatchers.IO) {
+        if (!controlViaMediaSession(pause)) {
+            val command = if (pause) "pause" else "play"
+            val keyCode = if (pause) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
+            GlassLog.b("LiveCapture") { "MediaSession 不可用，回落到 root 命令 $command" }
+            sendTransport(command, keyCode)
+        }
+        Unit
+    }
+
+    /** 直接操控活跃 MediaController；成功返回 true（至少发出了一条命令）。 */
+    private fun controlViaMediaSession(pause: Boolean): Boolean = runCatching {
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        val active = manager.getActiveSessions(null)
+        val target = status.value.packageName.takeIf { it.isNotBlank() }
+            ?: selectedPackage.value.takeIf { it.isNotBlank() }
+        // 目标 App 的会话优先；抓不到再退回所有活跃会话（场景里通常就它在播）
+        val candidates = active.filter { target != null && it.packageName == target }.ifEmpty { active }
+        var sent = 0
+        for (controller in candidates) {
+            val state = controller.playbackState?.state
+            val controls = controller.transportControls
+            if (pause) {
+                if (state == PlaybackState.STATE_PLAYING) {
+                    controls.pause()
+                    sent++
+                }
+            } else if (state != PlaybackState.STATE_PLAYING) {
+                controls.play()
+                sent++
+            }
+        }
+        GlassLog.b("LiveCapture") {
+            "MediaSession ${if (pause) "pause" else "play"}：命中 $sent/${candidates.size} 个会话"
+        }
+        sent > 0
+    }.onFailure { GlassLog.b("LiveCapture") { "MediaSession 控制失败: ${it.message}" } }
+        .getOrDefault(false)
 
     private suspend fun sendTransport(command: String, keyCode: Int) = withContext(Dispatchers.IO) {
         val detail = runSu("/system/bin/cmd media_session dispatch $command")
