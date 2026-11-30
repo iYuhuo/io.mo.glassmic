@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import android.view.KeyEvent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.mo.glassmic.audio.LiveCaptureSource
 import io.mo.glassmic.log.GlassLog
@@ -147,6 +148,26 @@ class LiveCaptureController @Inject constructor(
     suspend fun close() = mutex.withLock {
         closeLocked()
         publish(LivePhase.IDLE)
+    }
+
+    /**
+     * 让正在播放的 App 跟着暂停 / 继续。走 root 的 `input keyevent`，作用于当前活跃的媒体会话
+     * ——[pausePlayback] 与抓取的对象通常就是同一个 App，所以暂停虚拟麦时歌不会继续外放。
+     */
+    suspend fun pausePlayback() = sendMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+
+    /** 见 [pausePlayback]。 */
+    suspend fun resumePlayback() = sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+
+    private suspend fun sendMediaKey(keyCode: Int) = withContext(Dispatchers.IO) {
+        runCatching {
+            val process = ProcessBuilder("su", "-c", "input keyevent $keyCode")
+                .redirectErrorStream(true)
+                .start()
+            process.waitFor(3, TimeUnit.SECONDS)
+            if (process.isAlive) process.destroy()
+        }.onFailure { GlassLog.b("LiveCapture") { "媒体键 $keyCode 发送失败: ${it.message}" } }
+        Unit
     }
 
     private fun onSourceReleased(source: LiveCaptureSource) {

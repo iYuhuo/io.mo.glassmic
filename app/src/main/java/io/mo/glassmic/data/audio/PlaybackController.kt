@@ -411,6 +411,8 @@ class PlaybackController @Inject constructor(
                 ?: liveCapture.selectedPackage.value.takeIf { it.isNotBlank() }
             GlassLog.b("Playback") { "暂停实时应用音频：关闭会话并恢复真麦" }
             scope.launch {
+                // 先让播放器自己停下，否则大音量会直接漏到扬声器
+                runCatching { liveCapture.pausePlayback() }
                 runCatching { liveCapture.close() }
                 sourceSwitchMutex.withLock {
                     publisher.setPaused(false)
@@ -429,7 +431,11 @@ class PlaybackController @Inject constructor(
         if (livePackage != null) {
             pausedLive.value = null
             scope.launch {
-                setLiveSource(livePackage)?.let { error ->
+                val error = setLiveSource(livePackage)
+                if (error == null) {
+                    // 会话接上后再让播放器继续，开头的声音才不会被漏掉
+                    runCatching { liveCapture.resumePlayback() }
+                } else {
                     GlassLog.b("Playback") { "恢复实时应用音频失败: $error" }
                 }
             }
