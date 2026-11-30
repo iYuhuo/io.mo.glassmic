@@ -1,0 +1,30 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace = "io.mo.glassmic.core"
+    compileSdk = 35
+
+    defaultConfig {
+        minSdk = 29
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// 本机只装了 JDK 21：用 21 编译、输出 Java 17 字节码，避免 toolchain 触发在线下载 JDK 17
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    // 故意保持极简——core 模块要能被 xposed 进程加载，不能引入 androidx 重依赖
+}
