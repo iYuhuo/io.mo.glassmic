@@ -427,7 +427,7 @@ class SharedPcmPublisher @Inject constructor(
                         if (!paused) runtime.setPosition(readSource.positionMs())
                         // 变速会改变实际广播的字节数——按广播出去的量节流，
                         // 才能让消费端以正常采样率播放时得到正确的变速节奏
-                        val outBytes = broadcast(frame, readEffectsEpoch, readStreamEpoch)
+                        val outBytes = broadcast(frame, readSource, readEffectsEpoch, readStreamEpoch)
 
                         val frameNanos = (outBytes.toLong() * 1_000_000_000L + bytesPerSec - 1) / bytesPerSec
                         nextSendAtNanos += frameNanos
@@ -499,18 +499,31 @@ class SharedPcmPublisher @Inject constructor(
     }
 
     /** 返回实际广播出去的 master 字节数（变速后可能与输入不同）。 */
-    private fun broadcast(buf: ByteBuffer, readEffectsEpoch: Long, readStreamEpoch: Long): Int {
+    private fun broadcast(
+        buf: ByteBuffer,
+        source: AudioSourceProvider,
+        readEffectsEpoch: Long,
+        readStreamEpoch: Long
+    ): Int {
         val data = ByteArray(buf.remaining())
         buf.get(data)
-        val type = currentSource.type
+        val type = source.type
         val sourceData = if (!paused && (type == SourceType.FILE || type == SourceType.TTS || type == SourceType.LIVE)) {
             // 实时源不能变速：会让抓取缓冲持续积压/欠载
             applyEffects(data, readEffectsEpoch, allowSpeed = type != SourceType.LIVE)
         } else {
             data
         }
-        // 实时源不走本机监听：开启 RENDER 时原 App 本来就在本机出声，再播一遍会叠音
-        if (!paused && (type == SourceType.FILE || type == SourceType.TTS)) {
+        // 耳返：
+        // - 文件 / TTS：本机本来没有别的声音，直接听注入内容；
+        // - 实时源：接管原声（renderedToSpeaker=false）时原 App 不再外放，耳返是唯一能听到它的
+        //   途径；未接管时原 App 自己就在出声，再监听会叠音。
+        val monitorLoud = when (source) {
+            is FileAudioSource, is BufferedPcmSource -> true
+            is LiveCaptureSource -> !source.renderedToSpeaker
+            else -> false
+        }
+        if (!paused && monitorLoud) {
             monitorPlayer.write(sourceData)
         } else {
             monitorPlayer.pauseAndFlush()

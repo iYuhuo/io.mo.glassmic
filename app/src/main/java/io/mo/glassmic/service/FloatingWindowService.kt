@@ -414,7 +414,8 @@ class FloatingWindowService : LifecycleService() {
         liveCapture.setMuteOriginal(next)
         if (!running) return
         lifecycleScope.launch {
-            val pkg = liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return@launch
+            val pkg = liveCapture.status.value.packageName.takeIf { it.isNotBlank() }
+                ?: liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return@launch
             playback.setLiveSource(pkg)?.let { error ->
                 Toast.makeText(
                     this@FloatingWindowService,

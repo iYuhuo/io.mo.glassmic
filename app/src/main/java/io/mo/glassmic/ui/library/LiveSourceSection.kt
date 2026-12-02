@@ -85,7 +85,9 @@ data class LiveSourceUiState(
     val serviceRunning: Boolean = false,
     val selectedPackage: String = "",
     val selectedLabel: String = "",
-    val muteOriginal: Boolean = true
+    val muteOriginal: Boolean = true,
+    /** 非空表示实时音频正暂停在这个包上：会话已关、麦克风已交还真麦，点"继续"可接回。 */
+    val pausedPackage: String = ""
 )
 
 /** 实时应用音频（issue #42，实验）：选择音源 App、开始/停止 root 抓取。 */
@@ -111,15 +113,17 @@ class LiveSourceViewModel @Inject constructor(
     val notice: StateFlow<String?> = _notice.asStateFlow()
 
     val state: StateFlow<LiveSourceUiState> = combine(
-        liveCapture.status, runtime.flow, liveCapture.selectedPackage, liveCapture.muteOriginal
-    ) { status, rt, pkg, mute ->
+        liveCapture.status, runtime.flow, liveCapture.selectedPackage, liveCapture.muteOriginal,
+        playback.pausedLiveSource
+    ) { status, rt, pkg, mute, paused ->
         LiveSourceUiState(
             status = status,
             liveIsCurrent = rt.currentSourceType == SourceType.LIVE,
             serviceRunning = rt.enabled && !rt.safeMode,
             selectedPackage = pkg,
             selectedLabel = if (pkg.isBlank()) "" else context.appLabelOf(pkg),
-            muteOriginal = mute
+            muteOriginal = mute,
+            pausedPackage = paused.orEmpty()
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveSourceUiState())
 
@@ -164,6 +168,9 @@ class LiveSourceViewModel @Inject constructor(
         viewModelScope.launch { playback.setRealMic() }
     }
 
+    /** 从"已暂停"接回实时输入：重新开会话，并在会话就绪后恢复原 App 播放。 */
+    fun resume() = playback.resume()
+
     /**
      * 接管原声开关：改动要重新注册 AudioPolicy 才生效，正在实时输入时顺手重开会话，
      * 避免用户以为开关没起作用。
@@ -172,7 +179,8 @@ class LiveSourceViewModel @Inject constructor(
         val wasRunning = liveCapture.status.value.phase == LivePhase.ACTIVE
         liveCapture.setMuteOriginal(enabled)
         if (!wasRunning) return
-        val pkg = liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return
+        val pkg = liveCapture.status.value.packageName.takeIf { it.isNotBlank() }
+            ?: liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
             playback.setLiveSource(pkg)?.let { error ->
                 _notice.value = context.getString(R.string.live_start_failed, error)
@@ -219,6 +227,8 @@ fun LiveSourceCard(
 
     val running = state.liveIsCurrent && state.status.phase == LivePhase.ACTIVE
     val starting = state.status.phase == LivePhase.STARTING
+    // 暂停态：会话已关、真实麦克风已交回，播放键保持可用以便"继续"
+    val paused = state.pausedPackage.isNotBlank()
 
     GlassCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
@@ -231,6 +241,7 @@ fun LiveSourceCard(
             )
             when {
                 running -> StatusPill(stringResource(R.string.live_status_active), StatusKind.Ok)
+                paused -> StatusPill(stringResource(R.string.live_status_paused), StatusKind.Warn)
                 starting -> StatusPill(stringResource(R.string.live_status_starting), StatusKind.Warn)
                 state.status.phase == LivePhase.ERROR -> StatusPill(stringResource(R.string.live_status_error), StatusKind.Error)
             }
@@ -243,7 +254,7 @@ fun LiveSourceCard(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(enabled = !running && !starting) { vm.openPicker(); choosing = true }
+                .clickable(enabled = !running && !starting && !paused) { vm.openPicker(); choosing = true }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -257,11 +268,11 @@ fun LiveSourceCard(
             } else {
                 Text(stringResource(R.string.live_pick_app), fontSize = 15.sp, color = t.primaryInk, modifier = Modifier.weight(1f))
             }
-            if (!running && !starting) {
+            if (!running && !starting && !paused) {
                 Text(stringResource(R.string.live_change), fontSize = 13.sp, color = t.primaryInk)
             }
         }
-        if (!state.serviceRunning && !running) {
+        if (!state.serviceRunning && !running && !paused) {
             Text(stringResource(R.string.live_need_service), fontSize = 12.sp, color = t.ink3, modifier = Modifier.padding(bottom = 6.dp))
         } else if (state.status.phase == LivePhase.ERROR && state.status.detail.isNotBlank()) {
             Text(state.status.detail, fontSize = 12.sp, color = t.err, modifier = Modifier.padding(bottom = 6.dp))
@@ -299,19 +310,36 @@ fun LiveSourceCard(
             )
         }
         Spacer(Modifier.padding(top = 6.dp))
-        PrimaryButton(
-            text = stringResource(
-                when {
-                    running -> R.string.live_stop
-                    starting -> R.string.live_status_starting
-                    else -> R.string.live_start
-                }
-            ),
-            onClick = { if (running) vm.stop() else vm.start() },
-            enabled = !starting && (running || (state.serviceRunning && state.selectedPackage.isNotBlank())),
-            color = if (running) t.err else androidx.compose.ui.graphics.Color.Unspecified,
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (paused) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrimaryButton(
+                    text = stringResource(R.string.live_resume),
+                    onClick = { vm.resume() },
+                    enabled = state.serviceRunning,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = stringResource(R.string.live_stop_short),
+                    onClick = { vm.stop() },
+                    color = t.err,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            PrimaryButton(
+                text = stringResource(
+                    when {
+                        running -> R.string.live_stop
+                        starting -> R.string.live_status_starting
+                        else -> R.string.live_start
+                    }
+                ),
+                onClick = { if (running) vm.stop() else vm.start() },
+                enabled = !starting && (running || (state.serviceRunning && state.selectedPackage.isNotBlank())),
+                color = if (running) t.err else androidx.compose.ui.graphics.Color.Unspecified,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 
     if (choosing) {

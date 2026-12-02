@@ -106,8 +106,11 @@
     <string name="live_pick_meta">选择要抓取声音的 App（例如音乐、视频播放器）</string>
     <string name="live_change">更换</string>
     <string name="live_start">开始实时输入</string>
+    <string name="live_resume">继续实时输入</string>
     <string name="live_stop">停止（恢复真实麦克风）</string>
+    <string name="live_stop_short">停止</string>
     <string name="live_status_active">输入中</string>
+    <string name="live_status_paused">已暂停</string>
     <string name="live_status_starting">正在启动…</string>
     <string name="live_status_error">失败</string>
     <string name="live_need_service">请先在主页开启 yuhuo</string>

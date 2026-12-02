@@ -343,7 +343,8 @@ private fun NowPlayingCard(
                 SoftButton(stringResource(R.string.float_change_source), onChangeSource)
             }
 
-            if (state.hasFileSource) {
+            // 实时音源没有时长，不显示进度/时间，只保留暂停键
+            if (state.hasFileSource && state.durationMs > 0) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SeekBar(
                         progress = state.progress.coerceIn(0f, 1f),

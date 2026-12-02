@@ -17,6 +17,11 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class LiveCaptureSource(
     val packageName: String,
+    /**
+     * 抓取时原 App 是否仍从本机扬声器外放（接管原声 = false）。
+     * 接管时耳返是唯一能听到它的途径；未接管时不能重复播放，否则会叠音。
+     */
+    val renderedToSpeaker: Boolean,
     private val onRelease: (LiveCaptureSource) -> Unit
 ) : AudioSourceProvider {
 

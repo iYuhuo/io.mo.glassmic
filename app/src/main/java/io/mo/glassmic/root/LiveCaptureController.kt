@@ -155,41 +155,53 @@ class LiveCaptureController @Inject constructor(
     /**
      * 让正在播放的 App 跟着暂停 / 继续。
      *
-     * 先用 [MediaSessionManager.getActiveSessions] 拿到活跃会话，按 [PlaybackState] 决定发什么
-     * transport 命令（优先目标包名，找不到就作用于全部活跃会话）；拿不到会话（没有
-     * MEDIA_CONTENT_CONTROL、也没被授予通知使用权）时，回落到 root 执行 `cmd media_session`，
-     * 再不行才注入媒体键。
+     * 只操控 [packageName] 自己的活跃媒体会话。拿不到会话列表（没有 MEDIA_CONTENT_CONTROL、
+     * 也没被授予通知使用权）时回落到 root `cmd media_session` / 媒体键；但**目标 App 明确
+     * 没有会话**时不再发全局媒体命令，避免误伤用户其它播放器。
+     *
+     * 以前"找不到目标会话就作用于全部活跃会话"会把用户别的播放器一起暂停/恢复，这里不再那样做。
+     *
+     * @return 是否至少成功发出了一条命令
      */
-    suspend fun pausePlayback() = controlPlayback(pause = true)
+    suspend fun pausePlayback(packageName: String): Boolean = controlPlayback(pause = true, packageName)
 
     /** 见 [pausePlayback]。 */
-    suspend fun resumePlayback() = controlPlayback(pause = false)
+    suspend fun resumePlayback(packageName: String): Boolean = controlPlayback(pause = false, packageName)
 
-    private suspend fun controlPlayback(pause: Boolean) = withContext(Dispatchers.IO) {
-        if (!controlViaMediaSession(pause)) {
-            val command = if (pause) "pause" else "play"
-            val keyCode = if (pause) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
-            GlassLog.b("LiveCapture") { "MediaSession 不可用，回落到 root 命令 $command" }
-            sendTransport(command, keyCode)
+    private suspend fun controlPlayback(pause: Boolean, packageName: String): Boolean =
+        withContext(Dispatchers.IO) {
+            when (controlViaMediaSession(pause, packageName)) {
+                true -> true
+                null -> {
+                    // 读不到会话列表（没有通知使用权）：只能让 root 把命令发给当前媒体键持有者
+                    val command = if (pause) "pause" else "play"
+                    val keyCode = if (pause) KeyEvent.KEYCODE_MEDIA_PAUSE else KeyEvent.KEYCODE_MEDIA_PLAY
+                    GlassLog.b("LiveCapture") { "MediaSession 不可用，回落到 root 命令 $command" }
+                    sendTransport(command, keyCode)
+                }
+                // 能读到会话列表、但目标 App 没有可操作的会话：不再发全局媒体键，
+                // 否则命令会落到别的媒体键持有者身上，误暂停/误播放用户的其它 App。
+                false -> {
+                    GlassLog.b("LiveCapture") {
+                        "目标 App 没有可操作的媒体会话，跳过 ${if (pause) "pause" else "play"}"
+                    }
+                    false
+                }
+            }
         }
-        Unit
-    }
 
-    /** 直接操控活跃 MediaController；成功返回 true（至少发出了一条命令）。 */
-    private fun controlViaMediaSession(pause: Boolean): Boolean = runCatching {
+    /** 只操控 [packageName] 自己的活跃 MediaController；返回 null 表示读不到会话列表。 */
+    private fun controlViaMediaSession(pause: Boolean, packageName: String): Boolean? = runCatching {
+        // 没有通知使用权时 getActiveSessions 会抛 SecurityException，传 null 又需要
+        // MEDIA_CONTENT_CONTROL（普通 App 没有）；这种情况只能交给 root 兜底。
+        if (!MediaControlAccess.isGranted(context)) return@runCatching null
         val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-        // 已授予通知使用权时，必须传自己的通知监听组件名；没有这授权只能传 null，
-        // 而 null 要求 MEDIA_CONTENT_CONTROL（普通 App 没有），会抛 SecurityException。
-        val granted = MediaControlAccess.isGranted(context)
-        val active = if (granted) {
-            manager.getActiveSessions(MediaControlAccess.component(context))
-        } else {
-            manager.getActiveSessions(null)
-        }
-        val target = status.value.packageName.takeIf { it.isNotBlank() }
-            ?: selectedPackage.value.takeIf { it.isNotBlank() }
-        // 目标 App 的会话优先；抓不到再退回所有活跃会话（场景里通常就它在播）
-        val candidates = active.filter { target != null && it.packageName == target }.ifEmpty { active }
+        val target = packageName.takeIf { it.isNotBlank() }
+            ?: status.value.packageName.takeIf { it.isNotBlank() }
+            ?: selectedPackage.value
+        // 只认目标 App 的会话：命中的是别的 App 会莫名其妙暂停/恢复用户的其它播放器
+        val candidates = manager.getActiveSessions(MediaControlAccess.component(context))
+            .filter { it.packageName == target }
         var sent = 0
         for (controller in candidates) {
             val state = controller.playbackState?.state
@@ -199,28 +211,26 @@ class LiveCaptureController @Inject constructor(
                     controls.pause()
                     sent++
                 }
-            } else if (state != PlaybackState.STATE_PLAYING) {
+            } else if (state != PlaybackState.STATE_PLAYING && state != PlaybackState.STATE_NONE) {
                 controls.play()
                 sent++
             }
         }
         GlassLog.b("LiveCapture") {
-            "MediaSession ${if (pause) "pause" else "play"}：命中 $sent/${candidates.size} 个会话"
+            "MediaSession ${if (pause) "pause" else "play"}：$target 命中 $sent/${candidates.size} 个会话"
         }
         sent > 0
     }.onFailure { GlassLog.b("LiveCapture") { "MediaSession 控制失败: ${it.message}" } }
-        .getOrDefault(false)
+        .getOrNull()
 
-    private suspend fun sendTransport(command: String, keyCode: Int) = withContext(Dispatchers.IO) {
+    private suspend fun sendTransport(command: String, keyCode: Int): Boolean = withContext(Dispatchers.IO) {
         val detail = runSu("/system/bin/cmd media_session dispatch $command")
         val lower = detail?.lowercase().orEmpty()
         val handled = detail != null && listOf("error", "exception", "unknown", "usage", "no session")
             .none { lower.contains(it) }
-        if (!handled) {
-            GlassLog.b("LiveCapture") { "media_session dispatch $command 未生效（${detail ?: "无输出"}），改用媒体键" }
-            runSu("/system/bin/input keyevent $keyCode")
-        }
-        Unit
+        if (handled) return@withContext true
+        GlassLog.b("LiveCapture") { "media_session dispatch $command 未生效（${detail ?: "无输出"}），改用媒体键" }
+        runSu("/system/bin/input keyevent $keyCode") != null
     }
 
     /** 以 root 执行一条 shell 命令，返回合并输出；超时或起不来返回 null。 */
@@ -269,7 +279,7 @@ class LiveCaptureController @Inject constructor(
             fifo?.delete()
             throw error
         }
-        val current = Session(process, fifo, fd, LiveCaptureSource(packageName, ::onSourceReleased))
+        val current = Session(process, fifo, fd, LiveCaptureSource(packageName, render, ::onSourceReleased))
         current.heartbeat = scope.launch {
             try {
                 while (isActive && process.isAlive) {

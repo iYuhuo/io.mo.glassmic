@@ -103,7 +103,8 @@ class HomeViewModel @Inject constructor(
             audioPolicyBackend = cfg.injectionBackend == io.mo.glassmic.proto.InjectionBackend.AUDIO_POLICY,
             running = rt.enabled && !rt.safeMode && bootGate.userEnabledAfterBoot(),
             hasFileSource = (rt.currentSourceType == SourceType.FILE && clip != null) ||
-                (rt.currentSourceType == SourceType.TTS && rt.durationMs > 0) || livePaused != null,
+                (rt.currentSourceType == SourceType.TTS && rt.durationMs > 0) ||
+                rt.currentSourceType == SourceType.LIVE || livePaused != null,
             paused = rt.paused || livePaused != null,
             sourceName = when (rt.currentSourceType) {
                 SourceType.FILE -> clip?.displayName ?: rt.currentAudioId ?: "—"

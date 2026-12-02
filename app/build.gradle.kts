@@ -18,9 +18,9 @@ android {
         applicationId = "io.mo.glassmic"
         minSdk = 29
         targetSdk = 35
-        versionCode = 41
+        versionCode = 42
         // yuhuo 改编版：保留品牌后缀，versionCode 跟上上游以便覆盖安装
-        versionName = "1.5.1.8-yuhuo"
+        versionName = "1.5.1.9-yuhuo"
         // 只打包中英文资源；resourceConfigurations 在 AGP 9 新 DSL 中已弃用，改用 localeFilters
         androidResources.localeFilters += listOf("zh-rCN", "en")
     }

@@ -106,8 +106,11 @@
     <string name="live_pick_meta">Pick the app whose audio to capture (e.g. a music or video player)</string>
     <string name="live_change">Change</string>
     <string name="live_start">Start live input</string>
+    <string name="live_resume">Resume live input</string>
     <string name="live_stop">Stop (back to real mic)</string>
+    <string name="live_stop_short">Stop</string>
     <string name="live_status_active">Live</string>
+    <string name="live_status_paused">Paused</string>
     <string name="live_status_starting">Starting…</string>
     <string name="live_status_error">Failed</string>
     <string name="live_need_service">Turn on yuhuo on the home page first</string>
