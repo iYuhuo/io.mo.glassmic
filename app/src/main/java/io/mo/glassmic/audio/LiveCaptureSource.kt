@@ -1,6 +1,7 @@
 package io.mo.glassmic.audio
 
 import io.mo.glassmic.core.model.SourceType
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
 
@@ -38,9 +39,27 @@ class LiveCaptureSource(
     val droppedBytes = AtomicLong()
     val underruns = AtomicLong()
 
+    /**
+     * 最近一次抓到"有明显声音"的系统时间（elapsedRealtime）。
+     *
+     * 暂停时播放器的 PlaybackState 可能先变成 PAUSED，而输出缓冲/淡出还在继续出声；
+     * 用这个时间戳等到真正安静下来再注销 AudioPolicy，才不会漏出最后一点声音。
+     */
+    @Volatile var lastLoudAtMs: Long = SystemClock.elapsedRealtime()
+        private set
+
     /** 抓取线程调用。溢出时覆盖最旧的数据。 */
     fun push(data: ByteArray, length: Int) {
         if (length <= 0) return
+        var peak = 0
+        var sample = 0
+        while (sample + 1 < length) {
+            val s = ((data[sample + 1].toInt() shl 8) or (data[sample].toInt() and 0xFF)).toShort().toInt()
+            val a = if (s < 0) -s else s
+            if (a > peak) peak = a
+            sample += 2
+        }
+        if (peak >= LOUD_THRESHOLD) lastLoudAtMs = SystemClock.elapsedRealtime()
         synchronized(lock) {
             var off = 0
             var n = length
@@ -110,5 +129,8 @@ class LiveCaptureSource(
         const val PRIME_BYTES = BYTES_PER_SECOND * 40 / 1000  // 40 ms
         const val TARGET_BYTES = BYTES_PER_SECOND * 60 / 1000 // 60 ms
         const val HIGH_BYTES = BYTES_PER_SECOND * 200 / 1000  // 200 ms
+
+        /** 低于这个幅度视为静音（约 -48 dBFS），用来判断暂停后是否真的不再出声。 */
+        const val LOUD_THRESHOLD = 128
     }
 }

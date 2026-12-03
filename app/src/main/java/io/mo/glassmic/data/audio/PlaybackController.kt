@@ -504,8 +504,8 @@ class PlaybackController @Inject constructor(
     /** 实时会话已经不可用时的兜底：立刻交回真麦，UI 不留"实时 + 静音"的半死状态。 */
     private suspend fun fallbackToRealMicLocked() {
         sourceSwitchMutex.withLock {
-            publisher.setPaused(false)
             publisher.setSource(SilenceSource)
+            publisher.setPaused(false)
             runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
         }
     }
@@ -522,7 +522,10 @@ class PlaybackController @Inject constructor(
         if (liveCapture.currentRenderedToSpeaker() != true) return false
         val paused = runCatching { liveCapture.pausePlayback(packageName) }.getOrDefault(false)
         if (!paused) return false
-        if (!liveCapture.awaitPlaybackStopped(packageName, 800)) delay(400)
+        // 确认状态停下，并且抓到的 PCM 已经安静，再重开策略，避免切换空窗漏音
+        val confirmed = liveCapture.awaitPlaybackStopped(packageName, 800) &&
+            liveCapture.awaitCapturedSilence(200, 800)
+        if (!confirmed) delay(300)
         return true
     }
 
@@ -535,8 +538,8 @@ class PlaybackController @Inject constructor(
             scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
         }
         sourceSwitchMutex.withLock {
-            publisher.setPaused(false)
             publisher.setSource(SilenceSource)
+            publisher.setPaused(false)
             runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
             configStore.update {
                 it.setCurrentGroupId("")
@@ -623,11 +626,27 @@ class PlaybackController @Inject constructor(
                         GlassLog.b("Playback") { "无法确认原 App 已停止，保留 AudioPolicy 静音原声" }
                         return@withLock
                     }
-                    // 4) 已确认停止：注销策略、释放 root 进程
+                    // 4) 状态已经离开 PLAYING，但播放器的输出缓冲/淡出往往还在出声：
+                    //    等抓到的 PCM 真正安静下来再注销策略。这段时间 AudioPolicy 仍在
+                    //    静音原声，麦克风已经是真麦，用户可以直接说话。
+                    val silent = liveCapture.awaitCapturedSilence()
+                    if (liveIntent.get() != intent) {
+                        val handingOver = openingLive?.packageName == pkg
+                        if (mediaPaused && !handingOver) runCatching { liveCapture.resumePlayback(pkg) }
+                        return@withLock
+                    }
+                    if (!silent) {
+                        // 还在出声（或无法判断）：保留策略继续静音，宁可暂不释放 root 进程
+                        GlassLog.b("Playback") { "暂停后仍检测到原声，保留 AudioPolicy 静音原声" }
+                        return@withLock
+                    }
+                    // 5) 已确认停止且尾音排空：先换成静音源再解除暂停。
+                    //    顺序不能反：先 setPaused(false) 会让广播线程多播一帧实时音频到
+                    //    耳返/录音端，同样会听到"很短的一下"。
                     sourceSwitchMutex.withLock {
                         if (liveIntent.get() == intent) {
-                            publisher.setPaused(false)
                             publisher.setSource(SilenceSource)
+                            publisher.setPaused(false)
                             runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
                         }
                     }

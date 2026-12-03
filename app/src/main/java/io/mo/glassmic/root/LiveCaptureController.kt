@@ -234,6 +234,22 @@ class LiveCaptureController @Inject constructor(
             }
         }
 
+    /**
+     * 等抓到的 PCM 连续安静 [silenceMs] 毫秒：播放器的 PlaybackState 可能先变成暂停，
+     * 但输出缓冲/淡出还在继续出声。只有确认安静了才能注销 AudioPolicy，否则会漏出尾音。
+     *
+     * 返回 false 表示超时或没有会话；调用方应保留策略，宁可暂不释放也不能外放。
+     */
+    suspend fun awaitCapturedSilence(silenceMs: Long = 250L, timeoutMs: Long = 1_500L): Boolean {
+        val source = session?.source ?: return false
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        while (SystemClock.elapsedRealtime() <= deadline) {
+            if (SystemClock.elapsedRealtime() - source.lastLoudAtMs >= silenceMs) return true
+            delay(40)
+        }
+        return false
+    }
+
     /** 只操控 [packageName] 自己的活跃 MediaController；返回 null 表示读不到会话列表。 */
     private fun controlViaMediaSession(pause: Boolean, packageName: String): Boolean? = runCatching {
         // 没有通知使用权时 getActiveSessions 会抛 SecurityException，传 null 又需要
