@@ -184,10 +184,6 @@ fun FloatingBubbleRoot(
     onToggleFishEnhance: (Boolean) -> Unit = {},
     ttsProgressLines: List<String> = emptyList(),
     ttsEnhanced: TtsProgress.Enhanced? = null,
-    /** yuhuo：实时应用音频正在运行时传是否接管原声，否则 null（播放条右侧按钮改回耳返监听）。 */
-    liveMuteOriginal: Boolean? = null,
-    /** yuhuo：上一个开关的回调——点一下切换原 App 是否外放。 */
-    onToggleLiveMute: () -> Unit = {},
     /** yuhuo：一键解除麦克风占用——null 表示当前构建不提供入口。 */
     onToggleMicBlock: (() -> Unit)? = null,
     micBlocked: Boolean = false,
@@ -222,9 +218,7 @@ fun FloatingBubbleRoot(
             onTogglePause = miniToggle,
             onSeek = if (ttsActive) onSeekTts else onSeek,
             monitorEnabled = audioMonitorEnabled,
-            onToggleMonitor = onToggleAudioMonitor,
-            liveMuteOriginal = liveMuteOriginal,
-            onToggleLiveMute = onToggleLiveMute
+            onToggleMonitor = onToggleAudioMonitor
         )
     }
     val miniContent: @Composable BoxScope.(Dp) -> Unit = { side -> MiniPlayButton(miniEnabled, miniPlaying, side) }
@@ -258,7 +252,9 @@ fun FloatingBubbleRoot(
                     availableHeight < LIBRARY_COMPACT_HEIGHT * LocalDensity.current.fontScale
                 PanelShell(
                     maxWidth = panelMaxWidth,
-                    maxHeight = if (tab == PanelTab.TTS) Dp.Infinity else panelMaxHeight,
+                    // 横屏/分屏时可用高度很小：TTS 内容也必须受屏幕高度约束并可滚动，
+                    // 否则面板会长出屏幕，底部的生成/播放按钮永远点不到。
+                    maxHeight = panelMaxHeight,
                     panel = panelSize,
                     scrollable = tab == PanelTab.TTS,
                     dense = compactLibrary,
@@ -334,8 +330,6 @@ fun FloatingBubbleRoot(
                             onSelectClip = onSelectClip,
                             playbackPolicy = playbackPolicy,
                             onSetPlaybackPolicy = onSetPlaybackPolicy,
-                            liveMuteOriginal = liveMuteOriginal,
-                            onToggleLiveMute = onToggleLiveMute,
                             audioMonitorEnabled = audioMonitorEnabled,
                             onToggleAudioMonitor = onToggleAudioMonitor
                         )
@@ -374,9 +368,9 @@ fun FloatingBubbleRoot(
 
             FloatMode.TTS_SETTINGS -> PanelShell(
                 maxWidth = panelMaxWidth,
-                maxHeight = Dp.Infinity,
+                maxHeight = panelMaxHeight,
                 panel = panelSize,
-                scrollable = false,
+                scrollable = true,
                 onResizeEnd = saveSize,
                 onResetSize = resetSize,
                 onDragBy = onDragBy,
@@ -581,7 +575,9 @@ private fun PanelShell(
                         .fillMaxWidth()
                         .then(if (fixedHeight != null) Modifier.weight(1f) else Modifier)
                         .then(
-                            if (fixedHeight != null && (scrollable || level == PanelLevel.COMPACT))
+                            // scrollable 的内容（TTS）即使没有手动设过高度也要可滚动：
+                            // 横屏下高度受限，不滚动就会把底部按钮挤出屏幕。
+                            if (scrollable || (fixedHeight != null && level == PanelLevel.COMPACT))
                                 Modifier.verticalScroll(rememberScrollState()) else Modifier
                         ),
                     verticalArrangement = Arrangement.spacedBy(if (dense) COMPACT_PANEL_GAP else 14.dp),

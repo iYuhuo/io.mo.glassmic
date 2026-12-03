@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -94,7 +95,7 @@ class LiveCaptureController @Inject constructor(
         prefs.edit().putBoolean(KEY_MUTE_ORIGINAL, enabled).apply()
     }
 
-    private var session: Session? = null // 仅在持有 mutex 时访问
+    @Volatile private var session: Session? = null // 写入仅在持有 mutex 时；读取允许无锁（见 hasLiveSession）
 
     private class Session(
         val process: Process,
@@ -153,6 +154,20 @@ class LiveCaptureController @Inject constructor(
     }
 
     /**
+     * 是否还留着一个可复用的抓取会话。
+     *
+     * 暂停时如果无法确认原播放器已经停下，就不会注销 AudioPolicy（否则原声会立刻外放），
+     * 会话留在这里；"继续"可以直接复用它，避免重开 root 进程。
+     */
+    fun hasLiveSession(): Boolean {
+        val current = session ?: return false
+        return !current.closed && current.process.isAlive
+    }
+
+    /** 当前会话抓取时原 App 是否仍在外放；没有会话时返回 null。 */
+    fun currentRenderedToSpeaker(): Boolean? = session?.source?.renderedToSpeaker
+
+    /**
      * 让正在播放的 App 跟着暂停 / 继续。
      *
      * 只操控 [packageName] 自己的活跃媒体会话。拿不到会话列表（没有 MEDIA_CONTENT_CONTROL、
@@ -167,6 +182,35 @@ class LiveCaptureController @Inject constructor(
 
     /** 见 [pausePlayback]。 */
     suspend fun resumePlayback(packageName: String): Boolean = controlPlayback(pause = false, packageName)
+
+    /**
+     * 等目标 App 的媒体会话离开 PLAYING。
+     *
+     * AudioPolicy 一旦注销，原 App 的播放会立刻恢复外放，所以暂停时不能只发一条 pause()
+     * 就马上关会话——播放器处理命令、停掉缓冲往往需要几百毫秒，这正是"暂停后漏约一秒"的来源。
+     *
+     * 拿不到通知使用权、或目标 App 没有可见会话时返回 false（无法确认），调用方应保留策略。
+     */
+    suspend fun awaitPlaybackStopped(packageName: String, timeoutMs: Long = 1_500L): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!MediaControlAccess.isGranted(context)) return@withContext false
+            val target = packageName.takeIf { it.isNotBlank() } ?: return@withContext false
+            val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (SystemClock.elapsedRealtime() <= deadline) {
+                val controllers = runCatching {
+                    manager.getActiveSessions(MediaControlAccess.component(context))
+                        .filter { it.packageName == target }
+                }.getOrNull() ?: return@withContext false
+                // 没有可见会话就无从确认；不能当成"已停止"，否则会提前注销策略导致外放
+                if (controllers.isEmpty()) return@withContext false
+                if (controllers.none { it.playbackState?.state == PlaybackState.STATE_PLAYING }) {
+                    return@withContext true
+                }
+                delay(50)
+            }
+            false
+        }
 
     private suspend fun controlPlayback(pause: Boolean, packageName: String): Boolean =
         withContext(Dispatchers.IO) {

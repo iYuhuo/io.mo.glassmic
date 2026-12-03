@@ -178,7 +178,8 @@ class LiveSourceViewModel @Inject constructor(
     fun setMuteOriginal(enabled: Boolean) {
         val wasRunning = liveCapture.status.value.phase == LivePhase.ACTIVE
         liveCapture.setMuteOriginal(enabled)
-        if (!wasRunning) return
+        // 暂停中不重开会话：暂停时可能还保留着会话，等"继续"时再按新设置重开
+        if (!wasRunning || playback.pausedLiveSource.value != null) return
         val pkg = liveCapture.status.value.packageName.takeIf { it.isNotBlank() }
             ?: liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {

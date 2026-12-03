@@ -380,9 +380,6 @@ class PlaybackController @Inject constructor(
         const val MASTER_CHANNELS = 1
         const val COUNTDOWN_TICK_MS = 100L
         const val TTS_GENERATE_TIMEOUT_MS = 90_000L
-
-        /** 暂停实时音频时，等原播放器真正停下再注销 AudioPolicy 的缓冲时间。 */
-        const val PAUSE_SETTLE_MS = 120L
     }
 
     // ============ 实时 App 音频（issue #42，实验） ============
@@ -421,13 +418,20 @@ class PlaybackController @Inject constructor(
                 if (!runtime.value.enabled) return@withLock AppLocale.string(context, R.string.live_need_service)
                 val wasLive = runtime.value.currentSourceType == SourceType.LIVE
                 // 从"已暂停"重新开始同一个 App 等同"继续"，会话就绪后要恢复它的播放
-                val error = openLiveLocked(packageName, intent, resumeMedia = previousPaused == packageName)
+                val resumeMedia = previousPaused == packageName
+                // 同一 App 切到"接管原声"要重开策略：先暂停它，避免切换期间漏音
+                val gapPaused = pauseBeforeMuting(packageName)
+                val error = openLiveLocked(packageName, intent, resumeMedia = resumeMedia || gapPaused)
                 if (error != null) {
                     if (liveIntent.get() == intent) {
                         // 之前有暂停中的会话就还原暂停态，让用户还能点"继续"重试
                         if (previousPaused != null) pausedLive.value = previousPaused
                         // 旧会话已经被 open() 关掉了，别停在"实时源 + 死会话"上：交回真麦
                         if (wasLive) fallbackToRealMicLocked()
+                    }
+                    // 切换接管设置失败：把为填补空窗而暂停的原 App 恢复播放
+                    if (gapPaused && previousPaused == null) {
+                        scope.launch { runCatching { liveCapture.resumePlayback(packageName) } }
                     }
                     return@withLock error
                 }
@@ -506,6 +510,22 @@ class PlaybackController @Inject constructor(
         }
     }
 
+    /**
+     * 重开 AudioPolicy 前，如果当前策略让原声外放、而新策略要接管静音，先让原播放器停下；
+     * 否则旧策略注销到新策略生效之间会漏出一两秒原声。返回是否为此暂停了原 App。
+     *
+     * 只在重开的是同一个 App 时才有意义：换 App 时旧会话本来就该退出接管、恢复外放。
+     */
+    private suspend fun pauseBeforeMuting(packageName: String): Boolean {
+        if (!liveCapture.muteOriginal.value) return false
+        if (liveCapture.status.value.packageName != packageName) return false
+        if (liveCapture.currentRenderedToSpeaker() != true) return false
+        val paused = runCatching { liveCapture.pausePlayback(packageName) }.getOrDefault(false)
+        if (!paused) return false
+        if (!liveCapture.awaitPlaybackStopped(packageName, 800)) delay(400)
+        return true
+    }
+
     /** 切回真实麦克风：释放当前音源，运行态置 REAL_MIC，清空持久化选中。 */
     suspend fun setRealMic() = withContext(Dispatchers.IO) {
         val pausedPkg = takePausedLive()
@@ -572,32 +592,46 @@ class PlaybackController @Inject constructor(
                     // 1) 让原 App 自己的播放器停下（只作用于它的媒体会话）
                     val mediaPaused = pkg.isNotBlank() &&
                         runCatching { liveCapture.pausePlayback(pkg) }.getOrDefault(false)
-                    // 2) 暂停取源但先不注销 AudioPolicy：给播放器一点时间真正停下，
-                    //    否则 policy 一注销，接管中的原声会从扬声器漏出一小段。
-                    if (mediaPaused) {
-                        publisher.setPaused(true)
-                        delay(PAUSE_SETTLE_MS)
-                    }
-                    // 3) 交回真麦：不用等 root 进程退出，用户按暂停后基本可以立刻说话
+                    // 2) 立刻把麦克风交回真麦，但先不注销 AudioPolicy：
+                    //    策略一注销，原 App 的音频就会立刻恢复外放。
                     var committed = false
                     sourceSwitchMutex.withLock {
                         if (liveIntent.get() == intent) {
-                            publisher.setPaused(false)
-                            publisher.setSource(SilenceSource)
+                            publisher.setPaused(true)
                             runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
                             committed = true
                         }
                     }
                     if (!committed) {
-                        // 已被"继续/切源/停止"取代：撤销刚才对原 App 的暂停。
-                        // 如果接手的是同包的"继续/重开"，等新会话就绪后由它恢复播放。
+                        // 已被"继续/切源/停止"取代：撤销刚才对原 App 的暂停
                         val handingOver = openingLive?.packageName == pkg
                         if (mediaPaused && !handingOver) runCatching { liveCapture.resumePlayback(pkg) }
+                        return@withLock
+                    }
+                    // 3) 确认播放器真的停了再注销策略。只发 pause() 马上关会话时，
+                    //    播放器还在处理命令/排空缓冲，原声会从扬声器或听筒漏出来。
+                    val stopped = mediaPaused && liveCapture.awaitPlaybackStopped(pkg)
+                    if (liveIntent.get() != intent) {
+                        val handingOver = openingLive?.packageName == pkg
+                        if (mediaPaused && !handingOver) runCatching { liveCapture.resumePlayback(pkg) }
+                        return@withLock
+                    }
+                    if (!stopped) {
+                        // 无法确认（没有通知使用权 / 没有媒体会话 / 播放器不响应）：
+                        // 保留 AudioPolicy 让原 App 继续被静音，这样不会外放；
+                        // "继续"时可以直接复用这个会话，不必重开 root 进程。
+                        GlassLog.b("Playback") { "无法确认原 App 已停止，保留 AudioPolicy 静音原声" }
+                        return@withLock
+                    }
+                    // 4) 已确认停止：注销策略、释放 root 进程
+                    sourceSwitchMutex.withLock {
+                        if (liveIntent.get() == intent) {
+                            publisher.setPaused(false)
+                            publisher.setSource(SilenceSource)
+                            runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
+                        }
                     }
                     runCatching { liveCapture.close() }
-                    if (committed && pkg.isNotBlank() && !mediaPaused) {
-                        GlassLog.b("LiveCapture") { "原 App 未响应暂停命令，声音会继续从扬声器外放" }
-                    }
                 }
             } finally {
                 pauseInFlight = false
@@ -621,6 +655,26 @@ class PlaybackController @Inject constructor(
                 try {
                     liveMutex.withLock {
                         if (pausedLive.value != livePackage || liveIntent.get() != intent) return@withLock
+                        // 暂停时保留了会话、且接管设置没变：直接恢复注入，不重开 root 进程
+                        val canReuse = liveCapture.hasLiveSession() &&
+                            liveCapture.currentRenderedToSpeaker() == !liveCapture.muteOriginal.value
+                        if (canReuse) {
+                            var resumed = false
+                            sourceSwitchMutex.withLock {
+                                if (liveIntent.get() == intent) {
+                                    publisher.setPaused(false)
+                                    runtime.setSource(SourceType.LIVE, groupId = null, audioId = null, durationMs = 0L)
+                                    resumed = true
+                                }
+                            }
+                            if (!resumed) return@withLock
+                            if (liveIntent.get() != intent) return@withLock
+                            pausedLive.value = null
+                            runCatching { liveCapture.resumePlayback(livePackage) }
+                            return@withLock
+                        }
+                        // 需要重开策略：若当前是外放而新设置要接管，先暂停原 App，避免切换期间漏音
+                        pauseBeforeMuting(livePackage)
                         val error = openLiveLocked(livePackage, intent, resumeMedia = true)
                         if (liveIntent.get() != intent) return@withLock
                         if (error == null) {

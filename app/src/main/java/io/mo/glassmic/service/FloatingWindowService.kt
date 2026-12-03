@@ -19,7 +19,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import android.widget.Toast
-import io.mo.glassmic.root.LivePhase
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -119,7 +118,25 @@ class FloatingWindowService : LifecycleService() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         refreshOverlayBounds()
+        // 旋转/折叠屏后按新屏幕修正锚点：否则展开的面板或收起后的球会沿用旧坐标落到屏幕外
+        clampAnchorToBounds()
         host?.view?.requestApplyInsets()
+        scheduleClampToBounds()
+    }
+
+    /** 把锚点收回当前屏幕的可见区域；展开态的临时避让仍交给 [clampToBounds]。 */
+    private fun clampAnchorToBounds() {
+        val bounds = overlayBoundsFlow.value
+        if (bounds.isEmpty) return
+        // 按最大尺寸的球来限制，保证收起后整颗球可见
+        val ball = dpToPx(72)
+        anchorX = anchorX.coerceIn(bounds.left, maxOf(bounds.left, bounds.right - ball))
+        anchorY = anchorY.coerceIn(bounds.top, maxOf(bounds.top, bounds.bottom - ball))
+        val lp = params ?: return
+        val h = host ?: return
+        lp.x = anchorX
+        lp.y = anchorY
+        runCatching { windowManager?.updateViewLayout(h.view, lp) }
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -287,12 +304,9 @@ class FloatingWindowService : LifecycleService() {
                 val ttsEnhanced by ttsProgress.enhanced.collectAsState()
 
                 val liveStatus by liveCapture.status.collectAsState()
-                val livePkg by liveCapture.selectedPackage.collectAsState()
-                val liveMute by liveCapture.muteOriginal.collectAsState()
-                // 实时音频暂停时会话已关掉、音源回到真麦，但播放键仍要能点「继续」
+                // 实时音频暂停时会话可能保留、音源回到真麦，但播放键仍要能点「继续」
                 val livePaused by playback.pausedLiveSource.collectAsState()
                 val pausedPkg = livePaused
-                val liveRunning = rt.currentSourceType == SourceType.LIVE && liveStatus.phase == LivePhase.ACTIVE
                 val activeFile = ((rt.currentSourceType == SourceType.FILE || rt.currentSourceType == SourceType.TTS ||
                     rt.currentSourceType == SourceType.LIVE) && rt.enabled && !rt.safeMode) || pausedPkg != null
                 val pausedUi = rt.paused || pausedPkg != null
@@ -371,8 +385,6 @@ class FloatingWindowService : LifecycleService() {
                     onToggleFishEnhance = { on -> updateFishAi { it.fishAutoTag = on } },
                     ttsProgressLines = ttsProgressLines,
                     ttsEnhanced = ttsEnhanced,
-                    liveMuteOriginal = liveMute.takeIf { liveRunning },
-                    onToggleLiveMute = { toggleLiveMute() },
                     micBlocked = micReleaser.isBlocked(),
                     onToggleMicBlock = {
                         val result = micReleaser.toggleBlocking()
@@ -400,28 +412,6 @@ class FloatingWindowService : LifecycleService() {
             configStore.update {
                 val cur = it.audioMonitor
                 it.setAudioMonitor(cur.toBuilder().setEnabled(!cur.enabled).build())
-            }
-        }
-    }
-
-    /**
-     * yuhuo：悬浮窗里的「接管原声」开关。接管 = 原 App 不再外放、声音只进虚拟麦。
-     * AudioPolicy 的路由标志在注册时确定，所以正在实时输入时要重开会话才生效。
-     */
-    private fun toggleLiveMute() {
-        val next = !liveCapture.muteOriginal.value
-        val running = liveCapture.status.value.phase == LivePhase.ACTIVE
-        liveCapture.setMuteOriginal(next)
-        if (!running) return
-        lifecycleScope.launch {
-            val pkg = liveCapture.status.value.packageName.takeIf { it.isNotBlank() }
-                ?: liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return@launch
-            playback.setLiveSource(pkg)?.let { error ->
-                Toast.makeText(
-                    this@FloatingWindowService,
-                    AppLocale.string(this@FloatingWindowService, R.string.live_start_failed, error),
-                    Toast.LENGTH_SHORT
-                ).show()
             }
         }
     }

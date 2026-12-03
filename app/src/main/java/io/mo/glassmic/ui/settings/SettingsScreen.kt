@@ -343,9 +343,15 @@ fun SettingsScreen(
                     onChange = vm::setAudioMonitorEnabled
                 )
                 if (cfg.audioMonitor.enabled) {
+                    // proto 里 0 表示"未设置"（按 100% 处理），所以滑块下限给 5%：
+                    // 否则用户拖到 0 会回读成 100%，看起来像"越调越大"。
                     val monVol = cfg.audioMonitor.volume.takeIf { it > 0f } ?: 1.0f
                     StackedRow(stringResource(R.string.settings_audio_monitor_volume), value = "%.0f%%".format(monVol * 100)) {
-                        GlassSlider(value = monVol, onValueChange = vm::setAudioMonitorVolume)
+                        GlassSlider(
+                            value = monVol,
+                            onValueChange = { vm.setAudioMonitorVolume(it.coerceAtLeast(0.05f)) },
+                            valueRange = 0.05f..1f
+                        )
                     }
                 }
             } }
