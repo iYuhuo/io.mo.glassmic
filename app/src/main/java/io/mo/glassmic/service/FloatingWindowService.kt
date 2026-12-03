@@ -82,6 +82,13 @@ class FloatingWindowService : LifecycleService() {
 
     private val modeFlow = MutableStateFlow(FloatMode.BALL)
     private val overlayBoundsFlow = MutableStateFlow(Rect())
+    /**
+     * 真实屏幕边界（只留 2dp 边距），给悬浮球/迷你面板用。
+     *
+     * 系统栏和摄像头挖孔的安全区内缩对"大面板"是必要的，但对一颗小球会留下很宽的
+     * 空白（横屏时左侧摄像头、顶部状态栏尤其明显），所以小球按真实屏幕贴边。
+     */
+    private val outerBoundsFlow = MutableStateFlow(Rect())
     private val clampRunnable = Runnable { clampToBounds() }
 
     /**
@@ -126,10 +133,12 @@ class FloatingWindowService : LifecycleService() {
 
     /** 把锚点收回当前屏幕的可见区域；展开态的临时避让仍交给 [clampToBounds]。 */
     private fun clampAnchorToBounds() {
-        val bounds = overlayBoundsFlow.value
-        if (bounds.isEmpty) return
-        // 按最大尺寸的球来限制，保证收起后整颗球可见
-        val ball = dpToPx(72)
+        val safe = overlayBoundsFlow.value
+        if (safe.isEmpty) return
+        // 小球按真实屏幕贴边（只留 2dp），否则横屏左侧摄像头/顶部会留下大间隙
+        val bounds = outerBoundsFlow.value.takeIf { !it.isEmpty } ?: safe
+        // 标准档球径；大球若因此略超出，随后的布局 clamp 会按实际尺寸再修正
+        val ball = dpToPx(56)
         anchorX = anchorX.coerceIn(bounds.left, maxOf(bounds.left, bounds.right - ball))
         anchorY = anchorY.coerceIn(bounds.top, maxOf(bounds.top, bounds.bottom - ball))
         val lp = params ?: return
@@ -304,6 +313,10 @@ class FloatingWindowService : LifecycleService() {
                 val ttsEnhanced by ttsProgress.enhanced.collectAsState()
 
                 val liveStatus by liveCapture.status.collectAsState()
+                val livePkg by liveCapture.selectedPackage.collectAsState()
+                val liveLabel = remember(livePkg) {
+                    livePkg.takeIf { it.isNotBlank() }?.let { appLabelOf(it) }
+                }
                 // 实时音频暂停时会话可能保留、音源回到真麦，但播放键仍要能点「继续」
                 val livePaused by playback.pausedLiveSource.collectAsState()
                 val pausedPkg = livePaused
@@ -385,6 +398,9 @@ class FloatingWindowService : LifecycleService() {
                     onToggleFishEnhance = { on -> updateFishAi { it.fishAutoTag = on } },
                     ttsProgressLines = ttsProgressLines,
                     ttsEnhanced = ttsEnhanced,
+                    livePackageLabel = liveLabel,
+                    liveActive = rt.currentSourceType == SourceType.LIVE,
+                    onSelectLive = ::onSelectLive,
                     micBlocked = micReleaser.isBlocked(),
                     onToggleMicBlock = {
                         val result = micReleaser.toggleBlocking()
@@ -427,6 +443,25 @@ class FloatingWindowService : LifecycleService() {
             val ok = playback.setCurrentClip(clipId)
             // 选中后停留在音频库面板，当前项高亮即为反馈
             if (!ok) GlassLog.b("Float") { "选中片段失败: $clipId" }
+        }
+    }
+
+    /** 悬浮窗里直接切回最近选过的实时音源 App（不用再回主界面开实时）。 */
+    private fun onSelectLive() {
+        val pkg = liveCapture.selectedPackage.value.takeIf { it.isNotBlank() } ?: return
+        // 暂停中的实时源直接"继续"（可复用会话），否则从当前片段切到实时
+        if (playback.pausedLiveSource.value == pkg) {
+            playback.resume()
+            return
+        }
+        lifecycleScope.launch {
+            playback.setLiveSource(pkg)?.let { error ->
+                Toast.makeText(
+                    this@FloatingWindowService,
+                    AppLocale.string(this@FloatingWindowService, R.string.live_start_failed, error),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -571,9 +606,11 @@ class FloatingWindowService : LifecycleService() {
     @Suppress("DEPRECATION")
     private fun refreshOverlayBounds(appliedInsets: WindowInsets? = host?.view?.rootWindowInsets) {
         val wm = windowManager ?: return
+        val screen: Rect
         val bounds: Rect
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val metrics = wm.currentWindowMetrics
+            screen = Rect(metrics.bounds)
             bounds = Rect(metrics.bounds)
             val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
@@ -582,7 +619,8 @@ class FloatingWindowService : LifecycleService() {
         } else {
             val metrics = DisplayMetrics()
             wm.defaultDisplay.getRealMetrics(metrics)
-            bounds = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+            screen = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+            bounds = Rect(screen)
             appliedInsets?.let { insets ->
                 val cutout = insets.displayCutout
                 bounds.shrinkBy(
@@ -597,9 +635,17 @@ class FloatingWindowService : LifecycleService() {
         if (bounds.width() > margin * 2 && bounds.height() > margin * 2) {
             bounds.inset(margin, margin)
         }
-        if (bounds.isEmpty || bounds == overlayBoundsFlow.value) return
-        overlayBoundsFlow.value = bounds
-        scheduleClampToBounds()
+        // 小球/迷你面板按真实屏幕贴边，只留 2dp 防裁切；否则横屏左侧摄像头和顶部状态栏
+        // 会留下明显大间隙。大面板仍按安全区布局，避免按钮被系统栏挡住。
+        val outerMargin = dpToPx(2)
+        if (screen.width() > outerMargin * 2 && screen.height() > outerMargin * 2) {
+            screen.inset(outerMargin, outerMargin)
+        }
+        val outerChanged = screen != outerBoundsFlow.value
+        outerBoundsFlow.value = screen
+        val safeChanged = !bounds.isEmpty && bounds != overlayBoundsFlow.value
+        if (safeChanged) overlayBoundsFlow.value = bounds
+        if ((safeChanged || outerChanged) && !overlayBoundsFlow.value.isEmpty) scheduleClampToBounds()
     }
 
     /**
@@ -622,8 +668,12 @@ class FloatingWindowService : LifecycleService() {
         val lp = params ?: return
         val h = host ?: return
         if (!h.view.isAttachedToWindow || h.view.width == 0 || h.view.height == 0) return
-        val bounds = overlayBoundsFlow.value
-        if (bounds.isEmpty) return
+        val safe = overlayBoundsFlow.value
+        if (safe.isEmpty) return
+        // 小球/迷你面板允许贴近真实屏幕边缘；展开的大面板仍用安全区，免得按钮被系统栏挡住
+        val small = modeFlow.value == FloatMode.BALL ||
+            (h.view.width <= dpToPx(160) && h.view.height <= dpToPx(160))
+        val bounds = if (small) outerBoundsFlow.value.takeIf { !it.isEmpty } ?: safe else safe
         val location = IntArray(2)
         h.view.getLocationOnScreen(location)
         val targetX = location[0].coerceIn(bounds.left, maxOf(bounds.left, bounds.right - h.view.width))

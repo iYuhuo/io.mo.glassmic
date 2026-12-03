@@ -187,6 +187,10 @@ fun FloatingBubbleRoot(
     /** yuhuo：一键解除麦克风占用——null 表示当前构建不提供入口。 */
     onToggleMicBlock: (() -> Unit)? = null,
     micBlocked: Boolean = false,
+    /** 最近选择过的实时音源 App 名称；非空时悬浮窗里可直接切回实时输入。 */
+    livePackageLabel: String? = null,
+    liveActive: Boolean = false,
+    onSelectLive: () -> Unit = {},
 ) {
     // 面板尺寸：拖动中实时变化，松手后经 onResizePanel 存进配置。
     // 对象只创建一次——拖动手势在 pointerInput(Unit) 里常驻，若配置一变就换新对象，
@@ -330,6 +334,9 @@ fun FloatingBubbleRoot(
                             onSelectClip = onSelectClip,
                             playbackPolicy = playbackPolicy,
                             onSetPlaybackPolicy = onSetPlaybackPolicy,
+                            liveLabel = livePackageLabel,
+                            liveActive = liveActive,
+                            onSelectLive = onSelectLive,
                             audioMonitorEnabled = audioMonitorEnabled,
                             onToggleAudioMonitor = onToggleAudioMonitor
                         )

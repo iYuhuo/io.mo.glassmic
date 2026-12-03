@@ -124,6 +124,10 @@ internal fun ColumnScope.LibraryTab(
     onSelectClip: (String) -> Unit,
     playbackPolicy: PlaybackPolicy,
     onSetPlaybackPolicy: (PlaybackPolicy) -> Unit,
+    /** 最近一次选择过的实时音源 App；非空时在列表顶部给出"切回实时"入口。 */
+    liveLabel: String? = null,
+    liveActive: Boolean = false,
+    onSelectLive: () -> Unit = {},
     audioMonitorEnabled: Boolean = false,
     onToggleAudioMonitor: () -> Unit = {},
 ) {
@@ -141,6 +145,9 @@ internal fun ColumnScope.LibraryTab(
             monitorEnabled = audioMonitorEnabled,
             onToggleMonitor = onToggleAudioMonitor
         )
+    }
+    val liveEntry: @Composable () -> Unit = {
+        liveLabel?.let { label -> LiveSwitchRow(label = label, active = liveActive, onSwitch = onSelectLive) }
     }
     val groupSelector: @Composable () -> Unit = {
         if (groups.size > 1) {
@@ -187,6 +194,7 @@ internal fun ColumnScope.LibraryTab(
 
     if (!compactLayout) {
         playback()
+        liveEntry()
         groupSelector()
     }
     LazyColumn(
@@ -195,6 +203,10 @@ internal fun ColumnScope.LibraryTab(
         verticalArrangement = Arrangement.spacedBy(LIBRARY_ITEM_GAP)
     ) {
         if (compactLayout) {
+            // 实时音源入口也要能在极矮屏/横屏里切回，跟着列表一起滚动
+            liveLabel?.let { label ->
+                item(key = "live") { LiveSwitchRow(label = label, active = liveActive, onSwitch = onSelectLive) }
+            }
             // 控制区和分组也参与滚动：极矮屏、大字体或展开设置都不能挤掉歌曲。
             item(key = "controls") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -319,6 +331,38 @@ internal fun PlaybackRow(
                 }
             }
         }
+    }
+}
+
+/**
+ * 实时音源切换入口：点了库里的音乐后，不用回主界面也能从这里切回实时应用音频。
+ * 只显示最近选过的那个 App；当前已经在实时输入时显示"输入中"。
+ */
+@Composable
+private fun LiveSwitchRow(label: String, active: Boolean, onSwitch: () -> Unit) {
+    val t = glass
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(LIBRARY_ITEM_RADIUS))
+            .background(if (active) t.primarySoft else t.fill)
+            .clickable(enabled = !active, onClick = onSwitch)
+            .padding(horizontal = LIBRARY_ITEM_PADDING, vertical = COMPACT_PANEL_GAP),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("📡", fontSize = 15.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(
+            stringResource(R.string.source_live, label),
+            fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = if (active) t.primaryInk else t.ink,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            stringResource(if (active) R.string.live_status_active else R.string.float_live_start),
+            fontSize = 12.sp,
+            color = if (active) t.ink3 else t.primaryInk
+        )
     }
 }
 
