@@ -46,10 +46,13 @@ data class KsuSnapshot(
             val json = JSONObject(text)
             check(json.getBoolean("ok")) { json.optString("error", "Module command failed") }
             val version = json.getString("version")
-            // The existing CLI has no capability handshake. Only accept the known protocol family.
-            val revision = version.removePrefix("0.1.0.").toIntOrNull()
-            check(version.startsWith("0.1.0.") && revision != null && revision >= 9) {
-                "Unsupported GlassMic module version: $version (requires 0.1.0.9 or a compatible revision)"
+            // The KSU module moved from the historical 0.1.0.x revision scheme to
+            // semantic 0.1.2 releases. Capabilities below, rather than the patch
+            // spelling, decide whether mix/live controls are available.
+            val parts = version.split('.')
+            check(parts.size == 3 && parts.all { it.toIntOrNull() != null } &&
+                parts[0].toInt() == 0 && parts[1].toInt() == 1) {
+                "Unsupported GlassMic module version: $version (requires the 0.1.x protocol family)"
             }
             val mode = json.getInt("mode")
             val duration = json.getLong("durationMs")
