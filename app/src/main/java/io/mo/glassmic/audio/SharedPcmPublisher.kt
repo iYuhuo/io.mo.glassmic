@@ -7,6 +7,7 @@ import android.os.SystemClock
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.mo.glassmic.core.model.PlaybackPolicy
 import io.mo.glassmic.core.model.SourceType
+import io.mo.glassmic.core.model.LivePipelineState
 import io.mo.glassmic.data.config.ConfigStore
 import io.mo.glassmic.data.runtime.RuntimeStateHolder
 import io.mo.glassmic.log.GlassLog
@@ -388,6 +389,9 @@ class SharedPcmPublisher @Inject constructor(
                     monitorPlayer.enabled && !paused
                 if (consumers.isEmpty() && !monitorOnly) {
                     runtime.setStreaming(false)
+                    if (currentSource is LiveCaptureSource && !paused) {
+                        runtime.setLiveState(LivePipelineState.READY, (currentSource as LiveCaptureSource).packageName)
+                    }
                     monitorPlayer.pauseAndFlush()
                     holdWakeLock(false)
                     // 无人录音时挂起，直到下一个 consumer 接入；不再每 50ms 空转唤醒。
@@ -397,6 +401,14 @@ class SharedPcmPublisher @Inject constructor(
                 }
                 holdWakeLock(true)
                 runtime.setStreaming(!paused && !monitorOnly)
+                if (currentSource is LiveCaptureSource) {
+                    val live = currentSource as LiveCaptureSource
+                    runtime.setLiveState(
+                        if (!paused && !monitorOnly && consumers.isNotEmpty()) LivePipelineState.STREAMING
+                        else LivePipelineState.READY,
+                        live.packageName
+                    )
+                }
                 frame.clear()
                 val sr = MASTER_SAMPLE_RATE
                 val ch = MASTER_CHANNELS

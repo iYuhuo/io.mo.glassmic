@@ -13,6 +13,8 @@ import android.view.KeyEvent
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.mo.glassmic.audio.LiveCaptureSource
 import io.mo.glassmic.log.GlassLog
+import io.mo.glassmic.core.model.LivePipelineState
+import io.mo.glassmic.data.runtime.RuntimeStateHolder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +42,7 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class LivePhase { IDLE, STARTING, ACTIVE, ERROR }
+enum class LivePhase { REAL_MIC, STARTING, READY, STREAMING, ERROR }
 
 /** 应用显示名；取不到时退回包名。 */
 fun Context.appLabelOf(packageName: String): String {
@@ -51,7 +53,7 @@ fun Context.appLabelOf(packageName: String): String {
 }
 
 data class LiveStatus(
-    val phase: LivePhase = LivePhase.IDLE,
+    val phase: LivePhase = LivePhase.REAL_MIC,
     val packageName: String = "",
     val detail: String = ""
 )
@@ -65,12 +67,26 @@ data class LiveStatus(
  */
 @Singleton
 class LiveCaptureController @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val runtime: RuntimeStateHolder
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val mutableStatus = MutableStateFlow(LiveStatus())
     val status: StateFlow<LiveStatus> = mutableStatus.asStateFlow()
+
+    private fun publishUnified(state: LivePipelineState, packageName: String = "", detail: String = "") {
+        runtime.setLiveState(state, packageName, detail.takeIf { it.isNotBlank() })
+        mutableStatus.value = LiveStatus(
+            when (state) {
+                LivePipelineState.REAL_MIC -> LivePhase.REAL_MIC
+                LivePipelineState.STARTING -> LivePhase.STARTING
+                LivePipelineState.READY -> LivePhase.READY
+                LivePipelineState.STREAMING -> LivePhase.STREAMING
+                LivePipelineState.ERROR -> LivePhase.ERROR
+            }, packageName, detail
+        )
+    }
 
     // 用户选好的音源 App。音频库页和悬浮窗共用，悬浮窗「开始实时」直接用它。
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -121,7 +137,7 @@ class LiveCaptureController @Inject constructor(
     /** 开始抓取 [packageName] 的播放声音；失败抛异常并把状态置为 ERROR。 */
     suspend fun open(packageName: String, render: Boolean = true, moduleSession: Long? = null): LiveCaptureSource = mutex.withLock {
         closeLocked()
-        publish(LivePhase.STARTING, packageName)
+        publishUnified(LivePipelineState.STARTING, packageName)
         try {
             val app = context.packageManager.getApplicationInfo(packageName, 0)
             require(app.uid % 100000 >= 10000 && app.uid != android.os.Process.myUid()) {
@@ -132,7 +148,7 @@ class LiveCaptureController @Inject constructor(
             session = opened
             withTimeout(START_TIMEOUT_MS) { opened.ready.await() }
             if (moduleSession == null) startPump(opened)
-            publish(LivePhase.ACTIVE, packageName)
+            publishUnified(LivePipelineState.READY, packageName)
             GlassLog.b("LiveCapture") { "已开始抓取 $packageName uid=${app.uid} render=$render" }
             opened.source
         } catch (error: Throwable) {
@@ -150,7 +166,7 @@ class LiveCaptureController @Inject constructor(
     /** 主动结束（例如用户点停止）。音源被替换时也会经 release 回调走到这里。 */
     suspend fun close() = mutex.withLock {
         closeLocked()
-        publish(LivePhase.IDLE)
+        publishUnified(LivePipelineState.REAL_MIC)
     }
 
     /**
@@ -309,7 +325,7 @@ class LiveCaptureController @Inject constructor(
             mutex.withLock {
                 if (session?.source === source) {
                     closeLocked()
-                    publish(LivePhase.IDLE)
+                    publishUnified(LivePipelineState.REAL_MIC)
                 }
             }
         }
@@ -382,7 +398,7 @@ class LiveCaptureController @Inject constructor(
             }
             // 进程在运行中途退出：反映到状态上，音源继续输出静音
             if (!current.closed) {
-                publish(LivePhase.ERROR, current.source.packageName, current.error ?: "root 抓取进程已退出")
+                publishUnified(LivePipelineState.ERROR, current.source.packageName, current.error ?: "root 抓取进程已退出")
             }
         }
         return current

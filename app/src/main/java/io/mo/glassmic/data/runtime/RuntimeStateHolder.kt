@@ -4,6 +4,7 @@ import io.mo.glassmic.core.Constants
 import io.mo.glassmic.core.model.PlaybackPolicy
 import io.mo.glassmic.core.model.RuntimeState
 import io.mo.glassmic.core.model.SourceType
+import io.mo.glassmic.core.model.LivePipelineState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,8 +31,11 @@ class RuntimeStateHolder @Inject constructor() {
     fun setEnabled(enabled: Boolean) = _flow.update {
         if (enabled) it.copy(enabled = true)
         // yuhuo：服务关闭时一并撤掉持续禁录，避免下次启动仍卡在禁录态
-        else it.copy(enabled = false, recordingBlockUntilMs = 0L)
+        else it.copy(enabled = false, recordingBlockUntilMs = 0L, liveState = LivePipelineState.REAL_MIC, livePackage = "", liveError = null)
     }
+
+    fun setLiveState(state: LivePipelineState, packageName: String = "", error: String? = null) =
+        _flow.update { it.copy(liveState = state, livePackage = packageName, liveError = error) }
 
     fun setSafeMode(active: Boolean) = _flow.update { it.copy(safeMode = active) }
 
@@ -46,7 +50,10 @@ class RuntimeStateHolder @Inject constructor() {
             currentGroupId = groupId,
             currentAudioId = audioId,
             durationMs = durationMs,
-            positionMs = 0L
+            positionMs = 0L,
+            liveState = if (type == SourceType.LIVE) it.liveState else LivePipelineState.REAL_MIC,
+            livePackage = if (type == SourceType.LIVE) it.livePackage else "",
+            liveError = if (type == SourceType.LIVE) it.liveError else null
         )
     }
 

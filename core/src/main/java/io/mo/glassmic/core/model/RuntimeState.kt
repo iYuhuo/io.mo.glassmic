@@ -16,6 +16,9 @@ data class RuntimeState(
     val playbackPolicy: PlaybackPolicy = PlaybackPolicy.LOOP,
     val floatingWindowVisible: Boolean = false,
     val isStreaming: Boolean = false,
+    val liveState: LivePipelineState = LivePipelineState.REAL_MIC,
+    val livePackage: String = "",
+    val liveError: String? = null,
     val lastError: String? = null,
     /**
      * yuhuo：每次用户点「解除麦克风占用」递增。Xposed 侧在 resolve 里读到更大值时，

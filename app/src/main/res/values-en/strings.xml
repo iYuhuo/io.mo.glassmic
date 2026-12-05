@@ -112,6 +112,7 @@
     <string name="live_status_active">Live</string>
     <string name="live_status_paused">Paused</string>
     <string name="live_status_starting">Starting…</string>
+    <string name="live_status_ready">Ready</string>
     <string name="live_status_error">Failed</string>
     <string name="live_need_service">Turn on yuhuo on the home page first</string>
     <string name="live_start_failed">Live audio failed to start: %1$s</string>

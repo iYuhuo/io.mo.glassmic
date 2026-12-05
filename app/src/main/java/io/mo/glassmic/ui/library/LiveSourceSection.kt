@@ -176,7 +176,7 @@ class LiveSourceViewModel @Inject constructor(
      * 避免用户以为开关没起作用。
      */
     fun setMuteOriginal(enabled: Boolean) {
-        val wasRunning = liveCapture.status.value.phase == LivePhase.ACTIVE
+        val wasRunning = liveCapture.status.value.phase == LivePhase.READY
         liveCapture.setMuteOriginal(enabled)
         // 暂停中不重开会话：暂停时可能还保留着会话，等"继续"时再按新设置重开
         if (!wasRunning || playback.pausedLiveSource.value != null) return
@@ -226,7 +226,7 @@ fun LiveSourceCard(
 
     LaunchedEffect(notice) { notice?.let { onNotice(it); vm.consumeNotice() } }
 
-    val running = state.liveIsCurrent && state.status.phase == LivePhase.ACTIVE
+    val running = state.liveIsCurrent && state.status.phase == LivePhase.READY
     val starting = state.status.phase == LivePhase.STARTING
     // 暂停态：会话已关、真实麦克风已交回，播放键保持可用以便"继续"
     val paused = state.pausedPackage.isNotBlank()
@@ -242,6 +242,7 @@ fun LiveSourceCard(
             )
             when {
                 running -> StatusPill(stringResource(R.string.live_status_active), StatusKind.Ok)
+                state.status.phase == LivePhase.READY -> StatusPill(stringResource(R.string.live_status_ready), StatusKind.Warn)
                 paused -> StatusPill(stringResource(R.string.live_status_paused), StatusKind.Warn)
                 starting -> StatusPill(stringResource(R.string.live_status_starting), StatusKind.Warn)
                 state.status.phase == LivePhase.ERROR -> StatusPill(stringResource(R.string.live_status_error), StatusKind.Error)

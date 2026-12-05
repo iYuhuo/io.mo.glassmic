@@ -89,6 +89,13 @@ class PlaybackController @Inject constructor(
      * 在"继续"刚建好会话后把它关掉，或把用户刚选的片段覆盖成静音。
      */
     private val liveMutex = Mutex()
+    private val _sourceSwitchInFlight = MutableStateFlow(false)
+    val sourceSwitchInFlight: StateFlow<Boolean> = _sourceSwitchInFlight.asStateFlow()
+
+    private suspend fun <T> withSourceSwitch(block: suspend () -> T): T {
+        _sourceSwitchInFlight.value = true
+        return try { block() } finally { _sourceSwitchInFlight.value = false }
+    }
 
     /** 用户每次主动切源/暂停/继续都自增；后台过渡提交前据此判断自己是否已被取代。 */
     private val liveIntent = AtomicLong(0L)
@@ -129,6 +136,8 @@ class PlaybackController @Inject constructor(
 
     /** Linked documents keep their records on access failure so reauthorization can recover them. */
     suspend fun setCurrentClip(clipId: String, startPaused: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        _sourceSwitchInFlight.value = true
+        try {
         // 选歌也必须和实时音频的启动/暂停/继续串行；否则正在启动的 root 会在
         // 这里切到文件之后又把实时源写回来，随后“切回真麦”看起来就失效了。
         nextLiveIntent()
@@ -158,11 +167,12 @@ class PlaybackController @Inject constructor(
             // 实时状态/路由，之后从文件源点“切回真麦”时仍可能被旧会话拦截。
             runCatching { liveCapture.close() }
             if (pausedPkg != null) {
-                // 原 App 是在暂停实时音频时被我们暂停的，切走后恢复它的播放
-                scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
+                // 恢复动作也在本次 source transition 内执行，新的切源不会被旧协程反向覆盖。
+                runCatching { liveCapture.resumePlayback(pausedPkg) }
             }
             true
         }
+        } finally { _sourceSwitchInFlight.value = false }
     }
 
     // ============ 文字转语音（先生成后播放） ============
@@ -336,7 +346,7 @@ class PlaybackController @Inject constructor(
             publisher.setSource(BufferedPcmSource(pcm))
             publisher.setPaused(false)
             if (pausedPkg != null) {
-                scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
+                runCatching { liveCapture.resumePlayback(pausedPkg) }
             }
             configStore.update {
                 it.setCurrentGroupId("")
@@ -414,6 +424,8 @@ class PlaybackController @Inject constructor(
      * 成功后会恢复原 App 的播放：暂停实时音频时它被暂停过，从这里"重新开始"也应把它接上。
      */
     suspend fun setLiveSource(packageName: String): String? = withContext(Dispatchers.IO) {
+        _sourceSwitchInFlight.value = true
+        try {
         if (!runtime.value.enabled) return@withContext AppLocale.string(context, R.string.live_need_service)
         val previousPaused = takePausedLive()
         val intent = nextLiveIntent()
@@ -437,21 +449,22 @@ class PlaybackController @Inject constructor(
                         if (wasLive) fallbackToRealMicLocked()
                     }
                     // 切换接管设置失败：把为填补空窗而暂停的原 App 恢复播放
-                    if (gapPaused && previousPaused == null) {
-                        scope.launch { runCatching { liveCapture.resumePlayback(packageName) } }
+                    if (gapPaused && previousPaused == null && liveIntent.get() == intent) {
+                        runCatching { liveCapture.resumePlayback(packageName) }
                     }
                     return@withLock error
                 }
                 if (liveIntent.get() != intent) return@withLock null
                 if (previousPaused != null && previousPaused != packageName) {
                     // 换了音源：之前被暂停的原 App 恢复播放，别让它一直停着
-                    scope.launch { runCatching { liveCapture.resumePlayback(previousPaused) } }
+                    if (liveIntent.get() == intent) runCatching { liveCapture.resumePlayback(previousPaused) }
                 }
                 null
             }
         } finally {
             if (openingLive === opening) openingLive = null
         }
+        } finally { _sourceSwitchInFlight.value = false }
     }
 
     /**
@@ -538,6 +551,8 @@ class PlaybackController @Inject constructor(
 
     /** 切回真实麦克风：释放当前音源，运行态置 REAL_MIC，清空持久化选中。 */
     suspend fun setRealMic() = withContext(Dispatchers.IO) {
+        _sourceSwitchInFlight.value = true
+        try {
         // 和实时启动/暂停/选歌串行，避免旧的 root 启动协程在本次切换后又覆盖 REAL_MIC。
         nextLiveIntent()
         liveMutex.withLock {
@@ -555,10 +570,11 @@ class PlaybackController @Inject constructor(
             // 旧会话仍可能继续占用路由并让后续真麦看起来没有生效。
             runCatching { liveCapture.close() }
             if (pausedPkg != null) {
-                // 原 App 是被暂停实时音频时停掉的，切回真麦的同时恢复它
-                scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
+                // 恢复动作在本次切源临界区内完成，避免旧协程晚到覆盖新操作。
+                runCatching { liveCapture.resumePlayback(pausedPkg) }
             }
         }
+        } finally { _sourceSwitchInFlight.value = false }
     }
 
     suspend fun restorePersistedClip(): Boolean {
@@ -581,6 +597,7 @@ class PlaybackController @Inject constructor(
     val isPaused: Boolean get() = publisher.isPaused
 
     fun pause() {
+        if (_sourceSwitchInFlight.value) return
         val pending = openingLive?.packageName
         val paused = pausedLive.value
         val live = runtime.value.currentSourceType == SourceType.LIVE || paused != null || pending != null

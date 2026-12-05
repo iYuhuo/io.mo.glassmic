@@ -319,6 +319,7 @@ class FloatingWindowService : LifecycleService() {
                 }
                 // 实时音频暂停时会话可能保留、音源回到真麦，但播放键仍要能点「继续」
                 val livePaused by playback.pausedLiveSource.collectAsState()
+                val sourceSwitching by playback.sourceSwitchInFlight.collectAsState()
                 val pausedPkg = livePaused
                 val activeFile = ((rt.currentSourceType == SourceType.FILE || rt.currentSourceType == SourceType.TTS ||
                     rt.currentSourceType == SourceType.LIVE) && rt.enabled && !rt.safeMode) || pausedPkg != null
@@ -342,7 +343,9 @@ class FloatingWindowService : LifecycleService() {
                     panelMaxHeight = with(density) { overlayBounds.height().toDp() },
                     activeFile = activeFile,
                     paused = pausedUi,
-                    isStreaming = rt.isStreaming || (rt.currentSourceType == io.mo.glassmic.core.model.SourceType.LIVE && liveStatus.phase == io.mo.glassmic.root.LivePhase.ACTIVE),
+                    isStreaming = rt.isStreaming || (rt.currentSourceType == io.mo.glassmic.core.model.SourceType.LIVE && liveStatus.phase == io.mo.glassmic.root.LivePhase.STREAMING),
+                    sourceSwitchInFlight = sourceSwitching,
+                    livePhase = liveStatus.phase,
                     audioMonitorEnabled = cfg.audioMonitor.enabled,
                     onToggleAudioMonitor = ::toggleAudioMonitor,
                     outputGain = OutputGain.of(cfg),
@@ -362,11 +365,11 @@ class FloatingWindowService : LifecycleService() {
                         }
                     },
                     onBallTap = { onBallTap(rt.currentSourceType == SourceType.TTS) },
-                    onTogglePause = { playback.togglePause() },
+                    onTogglePause = { if (!sourceSwitching) playback.togglePause() },
                     onSeek = { frac -> onSeek(frac, rt.durationMs) },
                     onOpenMenu = { setMode(FloatMode.MENU) },
                     onCollapse = { setMode(FloatMode.BALL) },
-                    onSelectClip = { clipId -> onSelectClip(clipId) },
+                    onSelectClip = { clipId -> if (!sourceSwitching) onSelectClip(clipId) },
                     onOpenTts = { setMode(FloatMode.TTS) },
                     ttsGenerating = ttsGen == PlaybackController.TtsGen.GENERATING,
                     ttsReady = ttsGen == PlaybackController.TtsGen.READY,
@@ -399,8 +402,8 @@ class FloatingWindowService : LifecycleService() {
                     ttsProgressLines = ttsProgressLines,
                     ttsEnhanced = ttsEnhanced,
                     livePackageLabel = liveLabel,
-                    liveActive = rt.currentSourceType == SourceType.LIVE,
-                    onSelectLive = ::onSelectLive,
+                    liveActive = rt.currentSourceType == SourceType.LIVE && liveStatus.phase == io.mo.glassmic.root.LivePhase.READY,
+                    onSelectLive = { if (!sourceSwitching) onSelectLive() },
                     micBlocked = micReleaser.isBlocked(),
                     onToggleMicBlock = {
                         val result = micReleaser.toggleBlocking()

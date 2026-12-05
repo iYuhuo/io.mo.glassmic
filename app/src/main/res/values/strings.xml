@@ -112,6 +112,7 @@
     <string name="live_status_active">输入中</string>
     <string name="live_status_paused">已暂停</string>
     <string name="live_status_starting">正在启动…</string>
+    <string name="live_status_ready">待命中</string>
     <string name="live_status_error">失败</string>
     <string name="live_need_service">请先在主页开启 yuhuo</string>
     <string name="live_start_failed">实时音频启动失败：%1$s</string>

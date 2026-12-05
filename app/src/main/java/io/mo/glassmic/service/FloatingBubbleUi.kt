@@ -88,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.mo.glassmic.R
 import io.mo.glassmic.audio.OutputGain
+import io.mo.glassmic.root.LivePhase
 import io.mo.glassmic.audio.tts.TtsProgress
 import io.mo.glassmic.proto.PlaybackPolicy
 import io.mo.glassmic.ui.common.AppIcon
@@ -132,6 +133,8 @@ fun FloatingBubbleRoot(
     activeFile: Boolean,
     paused: Boolean,
     isStreaming: Boolean = false,
+    sourceSwitchInFlight: Boolean = false,
+    livePhase: LivePhase = LivePhase.REAL_MIC,
     audioMonitorEnabled: Boolean = false,
     onToggleAudioMonitor: () -> Unit = {},
     outputGain: Float = OutputGain.DEFAULT,
@@ -209,9 +212,9 @@ fun FloatingBubbleRoot(
     // 精简 / 最小档的播放控制：有正在播的音源（文件或 TTS）就暂停 / 继续；
     // 否则若文字转语音已生成好，点一下开始播放
     val canToggle = activeFile || ttsActive
-    val miniEnabled = canToggle || ttsReady
+    val miniEnabled = !sourceSwitchInFlight && (canToggle || ttsReady)
     val miniPlaying = canToggle && !paused
-    val miniToggle: () -> Unit = { if (canToggle) onTogglePause() else if (ttsReady) onPlayTts() }
+    val miniToggle: () -> Unit = { if (!sourceSwitchInFlight && canToggle) onTogglePause() else if (!sourceSwitchInFlight && ttsReady) onPlayTts() }
     val compactContent: @Composable ColumnScope.() -> Unit = {
         PlaybackRow(
             enabled = miniEnabled,
@@ -243,7 +246,7 @@ fun FloatingBubbleRoot(
                 sizeDp = sizeDp,
                 iconPath = iconPath,
                 opacity = opacity,
-                streaming = isStreaming && !paused,
+                streaming = (livePhase == LivePhase.STREAMING || isStreaming) && !paused,
                 onTap = onBallTap,
                 onDragBy = onDragBy,
                 onDragEnd = onDragEnd
@@ -276,9 +279,13 @@ fun FloatingBubbleRoot(
                         Text(
                             stringResource(
                                 when {
-                                    !(activeFile || ttsActive) -> R.string.float_streaming_idle
+                                    sourceSwitchInFlight -> R.string.float_streaming_idle
                                     paused -> R.string.home_paused
-                                    isStreaming -> R.string.float_streaming_live
+                                    livePhase == LivePhase.STARTING -> R.string.live_status_starting
+                                    livePhase == LivePhase.ERROR -> R.string.live_status_error
+                                    livePhase == LivePhase.STREAMING || isStreaming -> R.string.float_streaming_live
+                                    livePhase == LivePhase.READY -> R.string.live_status_ready
+                                    !(activeFile || ttsActive) -> R.string.float_streaming_idle
                                     else -> R.string.float_streaming_idle
                                 }
                             ),

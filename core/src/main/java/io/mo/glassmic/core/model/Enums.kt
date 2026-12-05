@@ -3,6 +3,9 @@ package io.mo.glassmic.core.model
 /** LIVE = 实时抓取另一个 App 的播放声音（root AudioPolicy 回环）；对注入端等同 FILE。 */
 enum class SourceType { REAL_MIC, FILE, SILENCE, TTS, LIVE }
 
+/** Unified live pipeline state for UI/diagnostics. */
+enum class LivePipelineState { REAL_MIC, STARTING, READY, STREAMING, ERROR }
+
 enum class ScopeMode { GLOBAL, WHITELIST, BLACKLIST }
 
 enum class PlaybackPolicy { SILENCE, LOOP, REAL_MIC }
