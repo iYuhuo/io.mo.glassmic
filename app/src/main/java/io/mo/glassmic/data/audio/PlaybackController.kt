@@ -129,8 +129,10 @@ class PlaybackController @Inject constructor(
 
     /** Linked documents keep their records on access failure so reauthorization can recover them. */
     suspend fun setCurrentClip(clipId: String, startPaused: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        // 选歌也必须和实时音频的启动/暂停/继续串行；否则正在启动的 root 会在
+        // 这里切到文件之后又把实时源写回来，随后“切回真麦”看起来就失效了。
         nextLiveIntent()
-        sourceSwitchMutex.withLock {
+        liveMutex.withLock {
             val clip = dao.findClip(clipId) ?: return@withContext false
             if (clip.hidden) return@withContext false
             if (clip.sourceUri == null && !resolver.fileFor(clip.relativePath).exists()) {
@@ -144,15 +146,20 @@ class PlaybackController @Inject constructor(
 
             // 只有真正切成功才丢弃"实时已暂停"状态；加载失败时保留播放键，用户还能继续实时
             val pausedPkg = takePausedLive()
-            publisher.setSource(src, groupId = clip.groupId, audioId = clip.id)
-            publisher.setPaused(startPaused)
-            if (pausedPkg != null) {
-                // 原 App 是在暂停实时音频时被我们暂停的，切走前先恢复它的播放
-                scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
+            sourceSwitchMutex.withLock {
+                publisher.setSource(src, groupId = clip.groupId, audioId = clip.id)
+                publisher.setPaused(startPaused)
+                configStore.update {
+                    it.setCurrentGroupId(clip.groupId)
+                    it.setCurrentAudioId(clip.id)
+                }
             }
-            configStore.update {
-                it.setCurrentGroupId(clip.groupId)
-                it.setCurrentAudioId(clip.id)
+            // 文件源不再需要 loopback AudioPolicy。必须关闭旧会话，否则它会继续占着
+            // 实时状态/路由，之后从文件源点“切回真麦”时仍可能被旧会话拦截。
+            runCatching { liveCapture.close() }
+            if (pausedPkg != null) {
+                // 原 App 是在暂停实时音频时被我们暂停的，切走后恢复它的播放
+                scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
             }
             true
         }
@@ -531,19 +538,25 @@ class PlaybackController @Inject constructor(
 
     /** 切回真实麦克风：释放当前音源，运行态置 REAL_MIC，清空持久化选中。 */
     suspend fun setRealMic() = withContext(Dispatchers.IO) {
-        val pausedPkg = takePausedLive()
+        // 和实时启动/暂停/选歌串行，避免旧的 root 启动协程在本次切换后又覆盖 REAL_MIC。
         nextLiveIntent()
-        if (pausedPkg != null) {
-            // 原 App 是被暂停实时音频时停掉的，切回真麦的同时恢复它
-            scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
-        }
-        sourceSwitchMutex.withLock {
-            publisher.setSource(SilenceSource)
-            publisher.setPaused(false)
-            runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
-            configStore.update {
-                it.setCurrentGroupId("")
-                it.setCurrentAudioId("")
+        liveMutex.withLock {
+            val pausedPkg = takePausedLive()
+            sourceSwitchMutex.withLock {
+                publisher.setSource(SilenceSource)
+                publisher.setPaused(false)
+                runtime.setSource(SourceType.REAL_MIC, groupId = null, audioId = null, durationMs = 0L)
+                configStore.update {
+                    it.setCurrentGroupId("")
+                    it.setCurrentAudioId("")
+                }
+            }
+            // 切回真麦后彻底释放实时 AudioPolicy/root 会话；只改 RuntimeState 不够，
+            // 旧会话仍可能继续占用路由并让后续真麦看起来没有生效。
+            runCatching { liveCapture.close() }
+            if (pausedPkg != null) {
+                // 原 App 是被暂停实时音频时停掉的，切回真麦的同时恢复它
+                scope.launch { runCatching { liveCapture.resumePlayback(pausedPkg) } }
             }
         }
     }
