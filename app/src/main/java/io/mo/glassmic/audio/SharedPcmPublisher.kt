@@ -382,7 +382,11 @@ class SharedPcmPublisher @Inject constructor(
             // 用纳秒高精度时钟维持实时节奏，预置 80ms 弹性缓冲垫（cushion），杜绝下游管道欠载
             var nextSendAtNanos = System.nanoTime() - 80_000_000L
             while (isActive) {
-                if (consumers.isEmpty()) {
+                // 实时源开启耳返时，即使目标 App 还没建立录音 consumer，也必须继续泵
+                // loopback PCM，否则用户点耳返后永远听不到已经开始播放的应用声音。
+                val monitorOnly = consumers.isEmpty() && currentSource is LiveCaptureSource &&
+                    monitorPlayer.enabled && !paused
+                if (consumers.isEmpty() && !monitorOnly) {
                     runtime.setStreaming(false)
                     monitorPlayer.pauseAndFlush()
                     holdWakeLock(false)
@@ -392,7 +396,7 @@ class SharedPcmPublisher @Inject constructor(
                     continue
                 }
                 holdWakeLock(true)
-                runtime.setStreaming(!paused)
+                runtime.setStreaming(!paused && !monitorOnly)
                 frame.clear()
                 val sr = MASTER_SAMPLE_RATE
                 val ch = MASTER_CHANNELS

@@ -312,7 +312,7 @@ internal fun PlaybackRow(
                 Text(formatMs(positionMs), fontSize = 12.sp, color = t.ink3, fontFamily = MonoFamily)
             }
             // 右侧小圆按钮：耳返监听开关（文件 / TTS / 实时应用音频通用）
-            if (monitorToggle != null && wideEnough) {
+            if (monitorToggle != null) {
                 Spacer(Modifier.width(8.dp))
                 Box(
                     Modifier

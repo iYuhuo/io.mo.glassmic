@@ -342,7 +342,7 @@ class FloatingWindowService : LifecycleService() {
                     panelMaxHeight = with(density) { overlayBounds.height().toDp() },
                     activeFile = activeFile,
                     paused = pausedUi,
-                    isStreaming = rt.isStreaming,
+                    isStreaming = rt.isStreaming || (rt.currentSourceType == io.mo.glassmic.core.model.SourceType.LIVE && liveStatus.phase == io.mo.glassmic.root.LivePhase.ACTIVE),
                     audioMonitorEnabled = cfg.audioMonitor.enabled,
                     onToggleAudioMonitor = ::toggleAudioMonitor,
                     outputGain = OutputGain.of(cfg),

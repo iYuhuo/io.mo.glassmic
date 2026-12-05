@@ -21,6 +21,8 @@ class AudioMonitorPlayer @Inject constructor() {
 
     private var audioTrack: AudioTrack? = null
     @Volatile private var isEnabled: Boolean = false
+    /** 供实时源在没有目标录音 consumer 时判断是否仍需泵 PCM 到耳返。 */
+    val enabled: Boolean get() = isEnabled
     @Volatile private var volume: Float = 1.0f
     private val isPlaying = AtomicBoolean(false)
 
