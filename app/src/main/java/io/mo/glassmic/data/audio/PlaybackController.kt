@@ -585,8 +585,12 @@ class PlaybackController @Inject constructor(
         val paused = pausedLive.value
         val live = runtime.value.currentSourceType == SourceType.LIVE || paused != null || pending != null
         if (!live) {
-            publisher.setPaused(true)
-            GlassLog.b("Playback") { "暂停" }
+            // 歌单/TTS 的“暂停”语义不是停在当前片段继续占用虚拟麦克风，
+            // 而是立即把输入切回真实麦克风；不能等文件自然播放到 EOF 才回退。
+            scope.launch {
+                setRealMic()
+            }
+            GlassLog.b("Playback") { "暂停歌单音频并立即切回真麦" }
             return
         }
         // 已经处于暂停态（真麦已经在用）：重复暂停不再下发一轮媒体命令；
